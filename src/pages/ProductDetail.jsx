@@ -1,69 +1,54 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { useProduct } from '../hooks/useProduct'
 import {
-  fetchProductWithVariantsBySlug,
   formatPrice,
   getEffectivePriceCents,
-  isSupabaseConfigured,
   normalizeVariantGroups,
-  SUPABASE_NOT_CONFIGURED_MESSAGE,
 } from '../lib/products'
-import { getErrorMessage } from '../lib/getErrorMessage'
+import { describeShopError } from '../lib/describeShopError'
 
 const isOutOfStock = (variant) => !(Number(variant?.stock_quantity ?? 0) > 0)
 
 function ProductDetailPage() {
   const { slug } = useParams()
-  const [product, setProduct] = useState(null)
-  const [selectedImage, setSelectedImage] = useState(0)
-  const [selectedSize, setSelectedSize] = useState('')
-  const [selectedColor, setSelectedColor] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [reloadKey, setReloadKey] = useState(0)
+  const { data: product, loading, error, stale, refetch } = useProduct(slug)
+  const [selection, setSelection] = useState({
+    productIdentity: null,
+    image: '',
+    size: '',
+    color: '',
+  })
 
-  useEffect(() => {
-    let isMounted = true
-
-    const loadProduct = async () => {
-      setLoading(true)
-      setError('')
-      setProduct(null)
-
-      if (!isSupabaseConfigured()) {
-        setError(SUPABASE_NOT_CONFIGURED_MESSAGE)
-        setLoading(false)
-        return
-      }
-
-      try {
-        const nextProduct = await fetchProductWithVariantsBySlug(slug)
-
-        if (isMounted) {
-          setProduct(nextProduct)
-          setSelectedImage(0)
-          const variants = nextProduct?.product_variants ?? []
-          const defaultVariant = variants.find((variant) => !isOutOfStock(variant)) ?? variants[0]
-          setSelectedSize(defaultVariant?.size ?? '')
-          setSelectedColor(defaultVariant?.color ?? '')
-        }
-      } catch (err) {
-        if (isMounted) {
-          setError(getErrorMessage(err))
-        }
-      } finally {
-        if (isMounted) {
-          setLoading(false)
-        }
-      }
+  if (product) {
+    const variants = product.product_variants ?? []
+    const identity = product.id ?? product.slug
+    const identityChanged = selection.productIdentity !== identity
+    const selectedVariantExists = variants.some(
+      (variant) => (variant.size ?? '') === selection.size && (variant.color ?? '') === selection.color,
+    )
+    const nextVariant = identityChanged || !selectedVariantExists
+      ? variants.find((variant) => !isOutOfStock(variant)) ?? variants[0]
+      : null
+    const gallery = product.images ?? []
+    const nextSelection = {
+      productIdentity: identity,
+      size: nextVariant ? nextVariant.size ?? '' : selection.size,
+      color: nextVariant ? nextVariant.color ?? '' : selection.color,
+      image: identityChanged || !gallery.includes(selection.image)
+        ? gallery[0] ?? ''
+        : selection.image,
     }
 
-    loadProduct()
-
-    return () => {
-      isMounted = false
+    if (
+      nextSelection.productIdentity !== selection.productIdentity
+      || nextSelection.size !== selection.size
+      || nextSelection.color !== selection.color
+      || nextSelection.image !== selection.image
+    ) {
+      setSelection(nextSelection)
     }
-  }, [slug, reloadKey])
+  }
 
   if (loading) {
     return (
@@ -79,10 +64,10 @@ function ProductDetailPage() {
     return (
       <main className="mx-auto max-w-6xl px-6 py-16 md:px-10 md:py-24">
         <div className="rounded-2xl border border-dashed border-charcoal/25 bg-white p-12 text-center">
-          <p className="text-muted">{error}</p>
+          <p className="text-muted">{describeShopError(error)}</p>
           <button
             type="button"
-            onClick={() => setReloadKey((key) => key + 1)}
+            onClick={refetch}
             className="mt-6 inline-flex items-center justify-center border border-charcoal/20 px-6 py-3 text-[10px] font-medium uppercase tracking-[0.28em] text-charcoal transition-colors hover:bg-charcoal hover:text-bone"
           >
             Try again
@@ -92,7 +77,7 @@ function ProductDetailPage() {
     )
   }
 
-  if (!product) {
+  if (!product || !product.is_active) {
     return (
       <main className="mx-auto max-w-6xl px-6 py-16 md:px-10 md:py-24">
         <div className="rounded-2xl border border-dashed border-charcoal/25 bg-white p-12 text-center">
@@ -109,13 +94,15 @@ function ProductDetailPage() {
   }
 
   const gallery = product.images?.length ? product.images : []
-  const primaryImage = gallery[selectedImage] ?? gallery[0]
+  const selectedSize = selection.size
+  const selectedColor = selection.color
+  const selectedImage = selection.image
+  const primaryImage = gallery.includes(selectedImage) ? selectedImage : gallery[0]
   const variants = product.product_variants ?? []
   const variantGroups = normalizeVariantGroups(variants)
-  const selectedVariant = variants.find((variant) =>
-    (!selectedSize || variant.size === selectedSize) &&
-    (!selectedColor || variant.color === selectedColor),
-  )
+  const selectedVariant = variants.find(
+    (variant) => (variant.size ?? '') === selectedSize && (variant.color ?? '') === selectedColor,
+  ) ?? variants.find((variant) => !isOutOfStock(variant)) ?? variants[0]
   const selectedPrice = selectedVariant
     ? getEffectivePriceCents(product, selectedVariant)
     : Number(product.base_price_cents ?? 0)
@@ -136,19 +123,31 @@ function ProductDetailPage() {
   const selectSize = (size) => {
     const availableVariants = availableVariantsForOption('size', size)
     const matchingVariant = availableVariants.find((variant) => variant.color === selectedColor) ?? availableVariants[0]
-    setSelectedSize(size)
-    setSelectedColor(matchingVariant?.color ?? '')
+    setSelection((current) => ({
+      ...current,
+      size,
+      color: matchingVariant?.color ?? '',
+    }))
   }
 
   const selectColor = (color) => {
     const availableVariants = availableVariantsForOption('color', color)
     const matchingVariant = availableVariants.find((variant) => variant.size === selectedSize) ?? availableVariants[0]
-    setSelectedColor(color)
-    setSelectedSize(matchingVariant?.size ?? '')
+    setSelection((current) => ({
+      ...current,
+      color,
+      size: matchingVariant?.size ?? '',
+    }))
   }
 
   return (
     <main className="mx-auto max-w-6xl px-6 py-16 md:px-10 md:py-24">
+      {stale && (
+        <p className="mb-4 text-sm text-muted" role="status">
+          Couldn't refresh. Showing the last loaded information.
+        </p>
+      )}
+
       <div className="mb-8 text-[10px] font-medium uppercase tracking-[0.28em] text-muted">
         <Link to="/shop" className="hover:text-charcoal">Shop</Link>
         <span className="mx-3">/</span>
@@ -173,8 +172,8 @@ function ProductDetailPage() {
                 <button
                   key={`${image}-${index}`}
                   type="button"
-                  onClick={() => setSelectedImage(index)}
-                  className={`overflow-hidden border ${selectedImage === index ? 'border-charcoal' : 'border-charcoal/15'} bg-white`}
+                  onClick={() => setSelection((current) => ({ ...current, image }))}
+                  className={`overflow-hidden border ${selectedImage === image ? 'border-charcoal' : 'border-charcoal/15'} bg-white`}
                   aria-label={`View product image ${index + 1}`}
                 >
                   <img src={image} alt={`${product.name} view ${index + 1}`} className="h-24 w-full object-cover" />
@@ -255,7 +254,7 @@ function ProductDetailPage() {
               disabled
               className="inline-flex cursor-not-allowed items-center justify-center bg-charcoal px-8 py-3 text-[10px] font-medium uppercase tracking-[0.28em] text-bone opacity-60"
             >
-              Coming soon
+              {selectedVariant && isOutOfStock(selectedVariant) ? 'Sold out' : 'Coming soon'}
             </button>
             <button
               type="button"
