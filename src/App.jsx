@@ -11,6 +11,8 @@ const AdminLoginPage = lazy(() => import('./pages/admin/AdminLogin'))
 const AdminDashboardPage = lazy(() => import('./pages/admin/AdminDashboard'))
 const AdminProductNewPage = lazy(() => import('./pages/admin/AdminProductNew'))
 const AdminProductEditPage = lazy(() => import('./pages/admin/AdminProductEdit'))
+const AdminSubscribersPage = lazy(() => import('./pages/admin/AdminSubscribers'))
+const AdminMessagesPage = lazy(() => import('./pages/admin/AdminMessages'))
 const AdminErrorTestPage = import.meta.env.DEV
   ? lazy(() => import('./pages/admin/AdminErrorTest'))
   : null
@@ -228,6 +230,22 @@ function App() {
             element={(
               <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-bone text-charcoal">Loading…</div>}>
                 <AdminProductEditPage />
+              </Suspense>
+            )}
+          />
+          <Route
+            path="subscribers"
+            element={(
+              <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-bone text-charcoal">Loading…</div>}>
+                <AdminSubscribersPage />
+              </Suspense>
+            )}
+          />
+          <Route
+            path="messages"
+            element={(
+              <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-bone text-charcoal">Loading…</div>}>
+                <AdminMessagesPage />
               </Suspense>
             )}
           />

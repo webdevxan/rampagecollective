@@ -14,6 +14,7 @@ import { formatPrice } from '../../lib/products'
 import { describeError, isExpiredSessionError } from '../../lib/getErrorMessage'
 import ErrorNotice from '../../components/admin/ErrorNotice'
 import { useAdminErrors } from '../../components/admin/AdminErrorProvider'
+import AdminNavigation from '../../components/admin/AdminNavigation'
 import {
   MAX_PRODUCT_IMAGE_BYTES,
   MAX_PRODUCT_IMAGES,
@@ -919,6 +920,9 @@ function AdminProductForm({ mode, productId }) {
         <Link to="/admin" className="inline-flex min-h-11 items-center text-sm text-muted underline underline-offset-4">
           Back to products
         </Link>
+        <div className="mt-4">
+          <AdminNavigation />
+        </div>
         <div className="mb-7 mt-4 flex flex-col gap-3 border-b border-charcoal/15 pb-6 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="text-xs uppercase tracking-[0.2em] text-muted">Admin inventory</p>

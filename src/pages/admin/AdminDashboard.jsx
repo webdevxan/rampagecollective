@@ -10,6 +10,8 @@ import { formatPrice } from '../../lib/products'
 import { describeError, isExpiredSessionError } from '../../lib/getErrorMessage'
 import ErrorNotice from '../../components/admin/ErrorNotice'
 import { useAdminErrors } from '../../components/admin/AdminErrorProvider'
+import AdminNavigation from '../../components/admin/AdminNavigation'
+import AdminInboxSummary from '../../components/admin/AdminInboxSummary'
 
 const isLowStock = (variant) => {
   const quantity = Number(variant.stock_quantity ?? 0)
@@ -396,6 +398,8 @@ function AdminDashboardPage() {
           </button>
         </header>
 
+        <AdminNavigation />
+
         {location.state?.message && (
           <p role="status" className="mb-6 border border-charcoal/15 bg-white p-4 text-sm">
             {location.state.message}
@@ -422,6 +426,8 @@ function AdminDashboardPage() {
             </div>
           ))}
         </section>
+
+        <AdminInboxSummary />
 
         <section className="border border-charcoal/15 bg-white p-4 sm:p-6">
           <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
