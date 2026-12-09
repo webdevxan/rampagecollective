@@ -1,7 +1,7 @@
 import { supabase } from './supabase'
 import { normalizeProductRecord } from './products'
 
-const PRODUCT_SELECT = 'id, category_id, name, slug, images, base_price_cents, is_active, created_at, categories(name), product_variants(*)'
+const PRODUCT_SELECT = 'id, category_id, name, slug, images, base_price_cents, is_active, is_featured, featured_order, created_at, categories(name), product_variants(*)'
 
 const requireSupabaseClient = () => {
   if (!supabase) {

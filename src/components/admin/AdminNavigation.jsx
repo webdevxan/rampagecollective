@@ -33,6 +33,8 @@ function AdminNavigation() {
 
   const links = [
     { label: 'Dashboard', to: '/admin', end: true },
+    { label: 'Collections', to: '/admin/collections' },
+    { label: 'Featured', to: '/admin/featured' },
     { label: 'Subscribers', to: '/admin/subscribers' },
     { label: 'Messages', to: '/admin/messages', count: unreadCount },
   ]

@@ -12,6 +12,11 @@ import {
 } from '../../lib/adminProductEditor'
 import { formatPrice } from '../../lib/products'
 import { describeError, isExpiredSessionError } from '../../lib/getErrorMessage'
+import {
+  fetchCollectionEditorData,
+  fetchProductCollectionIds,
+  saveProductCollectionMemberships,
+} from '../../lib/adminCatalog'
 import ErrorNotice from '../../components/admin/ErrorNotice'
 import { useAdminErrors } from '../../components/admin/AdminErrorProvider'
 import AdminNavigation from '../../components/admin/AdminNavigation'
@@ -65,6 +70,7 @@ const serializeProductFields = (form) => {
   return JSON.stringify(productFields)
 }
 const serializeVariants = (variants) => JSON.stringify(variants)
+const serializeCollectionIds = (ids) => JSON.stringify([...ids].sort())
 const serializePhotos = (photos) => JSON.stringify(photos.map((photo) => (
   photo.kind === 'existing'
     ? { key: photo.key, kind: photo.kind, url: photo.url }
@@ -168,6 +174,9 @@ function AdminProductForm({ mode, productId }) {
   const [form, setForm] = useState(createEmptyForm)
   const [photos, setPhotos] = useState([])
   const [categories, setCategories] = useState([])
+  const [availableCollections, setAvailableCollections] = useState([])
+  const [selectedCollectionIds, setSelectedCollectionIds] = useState([])
+  const [collectionBaseline, setCollectionBaseline] = useState('[]')
   const [originalVariants, setOriginalVariants] = useState([])
   const [originalImages, setOriginalImages] = useState([])
   const [productBaseline, setProductBaseline] = useState(() => serializeProductFields(form))
@@ -196,6 +205,8 @@ function AdminProductForm({ mode, productId }) {
   const [deleteConfirmation, setDeleteConfirmation] = useState('')
   const objectUrlsRef = useRef(new Set())
   const fileInputRef = useRef(null)
+  const createdProductIdRef = useRef(null)
+  const createdProductVariantsSavedRef = useRef(false)
 
   useEffect(() => () => {
     objectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
@@ -213,11 +224,21 @@ function AdminProductForm({ mode, productId }) {
 
       try {
         const categoryRequest = fetchProductEditorCategories()
+        const collectionsRequest = fetchCollectionEditorData()
         const productRequest = isEdit ? fetchProductForEditing(productId) : Promise.resolve(null)
-        const [loadedCategories, product] = await Promise.all([categoryRequest, productRequest])
+        const membershipsRequest = isEdit ? fetchProductCollectionIds(productId) : Promise.resolve([])
+        const [loadedCategories, catalogData, product, productCollectionIds] = await Promise.all([
+          categoryRequest,
+          collectionsRequest,
+          productRequest,
+          membershipsRequest,
+        ])
 
         if (!active) return
         setCategories(loadedCategories)
+        setAvailableCollections(catalogData.collections)
+        setSelectedCollectionIds(productCollectionIds)
+        setCollectionBaseline(serializeCollectionIds(productCollectionIds))
 
         if (isEdit && !product) {
           setNotFound(true)
@@ -294,6 +315,7 @@ function AdminProductForm({ mode, productId }) {
     && (
       serializeProductFields(form) !== productBaseline
       || serializeVariants(form.variants) !== variantBaseline
+      || serializeCollectionIds(selectedCollectionIds) !== collectionBaseline
       || serializePhotos(photos) !== photoBaseline
     )
   const blocker = useBlocker(isDirty)
@@ -681,10 +703,10 @@ function AdminProductForm({ mode, productId }) {
     let productImagesCommitted = false
     let uploadedCleanupError = null
     let photoCleanupWarning = null
-    let targetProductId = productId
+    let targetProductId = isEdit ? productId : createdProductIdRef.current
 
     try {
-      if (!isEdit) targetProductId = globalThis.crypto.randomUUID()
+      if (!isEdit && !targetProductId) targetProductId = globalThis.crypto.randomUUID()
       let uploadResult
       try {
         uploadResult = await uploadNewPhotos(targetProductId)
@@ -724,27 +746,43 @@ function AdminProductForm({ mode, productId }) {
 
       if (!isEdit) {
         const newProductId = targetProductId
-        await saveWithStep('product', () => insertProduct({
-          id: newProductId,
-          ...productPayload,
-        }))
-        productImagesCommitted = true
-
-        setUploadProgress('Saving variants…')
-        try {
-          await insertProductVariants(newProductId, validated.variants)
-        } catch (error) {
-          logDatabaseError(error)
-          let rollbackError = null
-          try {
-            await deleteProduct(newProductId)
-            productImagesCommitted = false
-          } catch (cleanupError) {
-            logDatabaseError(cleanupError)
-            rollbackError = cleanupError
-          }
-          throw new SaveStepError('variants', error, rollbackError)
+        if (createdProductIdRef.current) {
+          await saveWithStep('product', () => updateProduct(newProductId, productPayload))
+        } else {
+          await saveWithStep('product', () => insertProduct({
+            id: newProductId,
+            ...productPayload,
+          }))
+          createdProductIdRef.current = newProductId
+          productImagesCommitted = true
         }
+
+        if (!createdProductVariantsSavedRef.current) {
+          setUploadProgress('Saving variants…')
+          try {
+            await insertProductVariants(newProductId, validated.variants)
+            createdProductVariantsSavedRef.current = true
+          } catch (error) {
+            logDatabaseError(error)
+            let rollbackError = null
+            try {
+              await deleteProduct(newProductId)
+              createdProductIdRef.current = null
+              productImagesCommitted = false
+            } catch (cleanupError) {
+              logDatabaseError(cleanupError)
+              rollbackError = cleanupError
+            }
+            throw new SaveStepError('variants', error, rollbackError)
+          }
+        }
+
+        const savedPhotos = uploadResult.photos
+        setPhotos(savedPhotos)
+        setOriginalImages(savedPhotos.map((photo) => photo.url))
+        setPhotoBaseline(serializePhotos(savedPhotos))
+        setProductBaseline(serializeProductFields(form))
+        setVariantBaseline(serializeVariants(form.variants))
       } else {
         await saveWithStep('product', () => updateProduct(productId, productPayload))
         productImagesCommitted = true
@@ -784,6 +822,13 @@ function AdminProductForm({ mode, productId }) {
         setVariantBaseline(serializeVariants(form.variants))
       }
 
+      setUploadProgress('Saving collections…')
+      await saveWithStep(
+        'collections',
+        () => saveProductCollectionMemberships(targetProductId, selectedCollectionIds),
+      )
+      setCollectionBaseline(serializeCollectionIds(selectedCollectionIds))
+
       navigate('/admin', {
         replace: true,
         state: { message: 'Product saved.', warning: photoCleanupWarning },
@@ -801,8 +846,11 @@ function AdminProductForm({ mode, productId }) {
       if (error instanceof SaveStepError) {
         const description = describeError(
           error.originalError,
-          `Saving ${error.step}`,
+          `Saving product ${error.step}`,
         )
+        if (!isEdit && error.step === 'collections' && createdProductIdRef.current) {
+          description.message = `The product was saved, but saving its collections failed; some changes may already have been applied. ${description.message} Retry to finish saving.`
+        }
         if (error.rollbackError) {
           const rollbackDescription = describeError(error.rollbackError, 'Product rollback failed')
           description.message = `${description.message} ${rollbackDescription.message}`
@@ -1089,6 +1137,38 @@ function AdminProductForm({ mode, productId }) {
               />
               <p className="mt-1 text-xs text-muted">Comma-separated; tags are trimmed and stored lowercase.</p>
             </div>
+          </section>
+
+          <section className="space-y-4 border border-charcoal/15 bg-white p-4 sm:p-6">
+            <div>
+              <h2 className="text-xl font-semibold">Collections</h2>
+              <p className="mt-1 text-sm text-muted">Choose every collection this product belongs to.</p>
+            </div>
+            {availableCollections.length === 0 ? (
+              <p className="py-2 text-sm text-muted">No collections available.</p>
+            ) : (
+              <ul className="divide-y divide-charcoal/10 border-y border-charcoal/10">
+                {availableCollections.map((collection) => (
+                  <li key={collection.id}>
+                    <label className="flex min-h-12 cursor-pointer items-center gap-3 py-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={selectedCollectionIds.includes(collection.id)}
+                        onChange={(event) => {
+                          setFormError(null)
+                          setSelectedCollectionIds((current) => event.target.checked
+                            ? [...current, collection.id]
+                            : current.filter((collectionId) => collectionId !== collection.id))
+                        }}
+                        className="h-5 w-5 shrink-0 accent-charcoal"
+                      />
+                      <span className="min-w-0 break-words">{collection.name}</span>
+                      {!collection.is_active && <span className="shrink-0 border border-charcoal/15 px-2 py-1 text-[10px] uppercase tracking-[0.1em]">Inactive</span>}
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
 
           <section className="space-y-5 border border-charcoal/15 bg-white p-4 sm:p-6">

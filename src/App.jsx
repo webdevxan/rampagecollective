@@ -11,6 +11,9 @@ const AdminLoginPage = lazy(() => import('./pages/admin/AdminLogin'))
 const AdminDashboardPage = lazy(() => import('./pages/admin/AdminDashboard'))
 const AdminProductNewPage = lazy(() => import('./pages/admin/AdminProductNew'))
 const AdminProductEditPage = lazy(() => import('./pages/admin/AdminProductEdit'))
+const AdminCollectionsPage = lazy(() => import('./pages/admin/AdminCollections'))
+const AdminCollectionFormPage = lazy(() => import('./pages/admin/AdminCollectionForm'))
+const AdminFeaturedPage = lazy(() => import('./pages/admin/AdminFeatured'))
 const AdminSubscribersPage = lazy(() => import('./pages/admin/AdminSubscribers'))
 const AdminMessagesPage = lazy(() => import('./pages/admin/AdminMessages'))
 const AdminErrorTestPage = import.meta.env.DEV
@@ -230,6 +233,38 @@ function App() {
             element={(
               <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-bone text-charcoal">Loading…</div>}>
                 <AdminProductEditPage />
+              </Suspense>
+            )}
+          />
+          <Route
+            path="collections"
+            element={(
+              <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-bone text-charcoal">Loading…</div>}>
+                <AdminCollectionsPage />
+              </Suspense>
+            )}
+          />
+          <Route
+            path="collections/new"
+            element={(
+              <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-bone text-charcoal">Loading…</div>}>
+                <AdminCollectionFormPage />
+              </Suspense>
+            )}
+          />
+          <Route
+            path="collections/:id/edit"
+            element={(
+              <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-bone text-charcoal">Loading…</div>}>
+                <AdminCollectionFormPage />
+              </Suspense>
+            )}
+          />
+          <Route
+            path="featured"
+            element={(
+              <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-bone text-charcoal">Loading…</div>}>
+                <AdminFeaturedPage />
               </Suspense>
             )}
           />

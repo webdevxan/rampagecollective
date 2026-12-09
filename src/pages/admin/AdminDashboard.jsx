@@ -6,6 +6,7 @@ import {
   saveProductActiveStatus,
   saveVariantStock,
 } from '../../lib/adminInventory'
+import { setProductFeatured } from '../../lib/adminCatalog'
 import { formatPrice } from '../../lib/products'
 import { describeError, isExpiredSessionError } from '../../lib/getErrorMessage'
 import ErrorNotice from '../../components/admin/ErrorNotice'
@@ -212,6 +213,28 @@ function ProductStatusControls({ product, activeSaving, onToggleActive }) {
   )
 }
 
+function FeaturedControl({ product, saving, onToggle }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {product.is_featured && (
+        <span className="border border-charcoal/15 bg-bone px-2 py-1 text-[10px] font-medium uppercase tracking-[0.12em]">
+          Featured
+        </span>
+      )}
+      <button
+        type="button"
+        onClick={() => onToggle(product)}
+        disabled={saving}
+        aria-label={`${product.is_featured ? 'Remove from featured' : 'Feature'} ${product.name}`}
+        aria-pressed={Boolean(product.is_featured)}
+        className="inline-flex min-h-11 min-w-11 items-center justify-center border border-charcoal/20 px-3 text-xl disabled:opacity-50"
+      >
+        {saving ? '…' : product.is_featured ? '★' : '☆'}
+      </button>
+    </div>
+  )
+}
+
 function DesktopVariantTable({ product, onSaveStock }) {
   const variants = product.product_variants ?? []
 
@@ -267,6 +290,8 @@ function AdminDashboardPage() {
   const [loadErrorDismissed, setLoadErrorDismissed] = useState(false)
   const [search, setSearch] = useState('')
   const [activeSavingIds, setActiveSavingIds] = useState(() => new Set())
+  const [featuredSavingIds, setFeaturedSavingIds] = useState(() => new Set())
+  const [featuredError, setFeaturedError] = useState(null)
   const [retryKey, setRetryKey] = useState(0)
 
   useEffect(() => {
@@ -381,6 +406,42 @@ function AdminDashboardPage() {
     }
   }
 
+  const handleToggleFeatured = async (product) => {
+    if (featuredSavingIds.has(product.id)) return
+    const nextFeatured = !product.is_featured
+    setFeaturedError(null)
+    setProducts((current) => current.map((item) =>
+      item.id === product.id
+        ? { ...item, is_featured: nextFeatured, featured_order: nextFeatured ? item.featured_order : null }
+        : item,
+    ))
+    setFeaturedSavingIds((current) => new Set(current).add(product.id))
+    try {
+      await setProductFeatured(product.id, nextFeatured)
+      showSuccess(nextFeatured ? 'Product featured.' : 'Product removed from featured.')
+    } catch (error) {
+      setProducts((current) => current.map((item) =>
+        item.id === product.id
+          ? { ...item, is_featured: product.is_featured, featured_order: product.featured_order }
+          : item,
+      ))
+      const description = describeError(error, nextFeatured ? 'Featuring product' : 'Removing featured product')
+      description.message += ' The previous value was restored.'
+      if (error.rollbackError) {
+        const rollbackDescription = describeError(error.rollbackError, 'Restoring featured products')
+        description.message += ` ${rollbackDescription.message}`
+        description.details += ` · ${rollbackDescription.details}`
+      }
+      setFeaturedError(description)
+    } finally {
+      setFeaturedSavingIds((current) => {
+        const next = new Set(current)
+        next.delete(product.id)
+        return next
+      })
+    }
+  }
+
   return (
     <main className="min-h-screen bg-bone px-4 py-8 text-charcoal sm:px-8 sm:py-10">
       <div className="mx-auto w-full max-w-screen-2xl">
@@ -443,6 +504,7 @@ function AdminDashboardPage() {
             </Link>
           </div>
 
+          {featuredError && <ErrorNotice error={featuredError} className="mb-5" />}
           <label htmlFor="inventory-search" className="sr-only">Search products</label>
           <input
             id="inventory-search"
@@ -491,6 +553,11 @@ function AdminDashboardPage() {
                         activeSaving={activeSavingIds.has(product.id)}
                         onToggleActive={handleToggleActive}
                       />
+                      <FeaturedControl
+                        product={product}
+                        saving={featuredSavingIds.has(product.id)}
+                        onToggle={handleToggleFeatured}
+                      />
                       <p className="font-medium text-charcoal">{formatPrice(product.base_price_cents)}</p>
                     </div>
                     <div className="mt-4 border-t border-charcoal/10 pt-2">
@@ -507,6 +574,7 @@ function AdminDashboardPage() {
                       <th className="py-3 pr-4 font-medium">Product</th>
                       <th className="py-3 pr-4 font-medium">Category</th>
                       <th className="py-3 pr-4 font-medium">Status</th>
+                      <th className="py-3 pr-4 font-medium">Featured</th>
                       <th className="py-3 pr-4 font-medium">Base price</th>
                       <th className="py-3 font-medium">Variants</th>
                     </tr>
@@ -525,6 +593,13 @@ function AdminDashboardPage() {
                             product={product}
                             activeSaving={activeSavingIds.has(product.id)}
                             onToggleActive={handleToggleActive}
+                          />
+                        </td>
+                        <td className="py-4 pr-4">
+                          <FeaturedControl
+                            product={product}
+                            saving={featuredSavingIds.has(product.id)}
+                            onToggle={handleToggleFeatured}
                           />
                         </td>
                         <td className="py-4 pr-4 font-medium">{formatPrice(product.base_price_cents)}</td>

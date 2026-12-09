@@ -1,0 +1,6 @@
+ src/App.jsx                              |  35 [32m+++++++++++++[m
+ src/components/admin/AdminNavigation.jsx |   2 [32m+[m
+ src/lib/adminInventory.js                |   2 [32m+[m[31m-[m
+ src/pages/admin/AdminDashboard.jsx       |  75 [32m++++++++++++++++++++++++++[m
+ src/pages/admin/AdminProductForm.jsx     | 122 [32m+++++++++++++++++++++++++++++++++++[m[31m--------[m
+ 5 files changed, 214 insertions(+), 22 deletions(-)
