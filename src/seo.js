@@ -28,8 +28,12 @@ const collectionTitles = {
   'global-capsule': 'Global Capsule',
 }
 
-export function getPageTitle(pathname = '/') {
+export function getPageTitle(pathname = '/', { collectionName } = {}) {
   const normalizedPath = pathname.split('?')[0].split('#')[0] || '/'
+
+  if (collectionName && normalizedPath.startsWith('/collections/')) {
+    return `${collectionName} — ${brandName}`
+  }
 
   if (routeTitles[normalizedPath]) {
     return routeTitles[normalizedPath]

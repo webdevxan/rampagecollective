@@ -3,12 +3,19 @@ import { supabase } from '../lib/supabase'
 import { SUPABASE_NOT_CONFIGURED_MESSAGE } from '../lib/products'
 
 let fallbackChannelId = 0
+const DEFAULT_REALTIME_TABLES = ['products', 'product_variants']
 const NOT_CONFIGURED_ERROR = new Error(SUPABASE_NOT_CONFIGURED_MESSAGE)
 
 const getChannelId = () =>
   globalThis.crypto?.randomUUID?.() ?? `storefront-${++fallbackChannelId}`
 
-export function useStorefrontData({ queryKey, queryName, emptyData, fetchData }) {
+export function useStorefrontData({
+  queryKey,
+  queryName,
+  emptyData,
+  fetchData,
+  realtimeTables = DEFAULT_REALTIME_TABLES,
+}) {
   const fetchDataRef = useRef(fetchData)
   useEffect(() => {
     fetchDataRef.current = fetchData
@@ -50,7 +57,7 @@ export function useStorefrontData({ queryKey, queryName, emptyData, fetchData })
       })
     } catch (error) {
       if (request !== requestId.current) return
-      console.error(error?.code ?? '', error?.message ?? '')
+      if (import.meta.env.DEV) console.error(error?.code ?? '', error?.message ?? '')
       commitState({
         queryKey,
         data: hasLoaded ? previousState.data : emptyData,
@@ -84,7 +91,7 @@ export function useStorefrontData({ queryKey, queryName, emptyData, fetchData })
       }, 300)
     }
 
-    for (const table of ['products', 'product_variants']) {
+    for (const table of realtimeTables) {
       for (const event of ['INSERT', 'UPDATE', 'DELETE']) {
         channel.on(
           'postgres_changes',
@@ -116,7 +123,7 @@ export function useStorefrontData({ queryKey, queryName, emptyData, fetchData })
       document.removeEventListener('visibilitychange', onVisibilityChange)
       void supabase.removeChannel(channel)
     }
-  }, [queryName, refetch])
+  }, [queryName, realtimeTables, refetch])
 
   if (!supabase) {
     return { data: emptyData, loading: false, error: NOT_CONFIGURED_ERROR, stale: false, refetch }

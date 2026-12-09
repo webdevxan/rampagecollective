@@ -1,7 +1,7 @@
 import { supabase } from './supabase'
 
 const CURRENCY_CODE = 'USD'
-const PRODUCT_SELECT = 'id, category_id, name, slug, short_description, description, details, tags, images, base_price_cents, compare_at_price_cents, is_active, is_featured, featured_order, created_at, updated_at, categories(name, slug), product_variants(*)'
+export const PRODUCT_SELECT = 'id, category_id, name, slug, short_description, description, details, tags, images, base_price_cents, compare_at_price_cents, is_active, is_featured, featured_order, created_at, updated_at, categories(name, slug), product_variants(*)'
 
 export const SUPABASE_NOT_CONFIGURED_MESSAGE =
   "The store isn't connected to its database yet. Check the Supabase environment variables."
@@ -98,6 +98,23 @@ export const fetchProductBySlug = async (slug) => {
   }
 
   return data ? normalizeProductRecord(data) : null
+}
+
+export const fetchActiveProductsInCollection = async (collectionId) => {
+  if (!collectionId) return []
+
+  const { data, error } = await requireSupabaseClient()
+    .from('product_collections')
+    .select(`products!inner(${PRODUCT_SELECT})`)
+    .eq('collection_id', collectionId)
+    .eq('products.is_active', true)
+    .order('created_at', { ascending: false, referencedTable: 'products' })
+
+  if (error) throw error
+  return (data ?? [])
+    .map(({ products }) => products)
+    .filter(Boolean)
+    .map(normalizeProductRecord)
 }
 
 export const fetchProductWithVariantsBySlug = fetchProductBySlug

@@ -26,6 +26,7 @@ const ProductDetailPage = lazy(() => import('./pages/ProductDetail'))
 const DropsPage = lazy(() => import('./pages/Drops'))
 const AboutPage = lazy(() => import('./pages/About'))
 const CollectionsPage = lazy(() => import('./pages/Collections'))
+const CollectionDetailPage = lazy(() => import('./pages/CollectionDetail'))
 const CareersPage = lazy(() => import('./pages/Careers'))
 const PressPage = lazy(() => import('./pages/Press'))
 const WhatsNewPage = lazy(() => import('./pages/WhatsNew'))
@@ -303,6 +304,7 @@ function App() {
         <Route path="/drops" element={<DropsPage />} />
         <Route path="/about" element={<AboutPage />} />
         <Route path="/collections" element={<CollectionsPage />} />
+        <Route path="/collections/:slug" element={<CollectionDetailPage />} />
         <Route path="/careers" element={<CareersPage />} />
         <Route path="/press" element={<PressPage />} />
         <Route path="/whats-new" element={<WhatsNewPage />} />

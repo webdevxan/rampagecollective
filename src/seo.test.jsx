@@ -7,6 +7,8 @@ describe('SEO titles', () => {
     expect(getPageTitle('/collections/core-essentials')).toBe('Core Essentials — Rampage Collective')
     expect(getPageTitle('/collections/vandal-series')).toBe('Vandal Series — Rampage Collective')
     expect(getPageTitle('/collections/global-capsule')).toBe('Global Capsule — Rampage Collective')
+    expect(getPageTitle('/collections/new-edition', { collectionName: 'New Edition' }))
+      .toBe('New Edition — Rampage Collective')
   })
 
   it('uses the global brand title on the homepage', () => {

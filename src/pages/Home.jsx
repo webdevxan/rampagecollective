@@ -1,7 +1,40 @@
 import { Link } from 'react-router-dom'
 import Hero from '../components/Hero'
+import { useCollections } from '../hooks/useCollections'
+import { useProducts } from '../hooks/useProducts'
+import {
+  formatPrice,
+  getLowestEffectivePriceCents,
+} from '../lib/products'
+import {
+  getHomeCollectionsToDisplay,
+  selectFeaturedProducts,
+} from '../lib/storefrontSelectors'
 
 function HomePage() {
+  const {
+    data: collections,
+    loading: collectionsLoading,
+    error: collectionsError,
+    stale: collectionsStale,
+  } = useCollections()
+  const {
+    data: products,
+    loading: productsLoading,
+    error: productsError,
+    stale: productsStale,
+  } = useProducts()
+  const homeCollections = getHomeCollectionsToDisplay(
+    collections,
+    collectionsLoading,
+    collectionsError || collectionsStale,
+  )
+  const featuredProducts = selectFeaturedProducts(products)
+  const showFeaturedProducts = !productsLoading
+    && !productsError
+    && !productsStale
+    && featuredProducts.length > 0
+
   return (
     <main className="bg-bone">
       <Hero />
@@ -22,7 +55,32 @@ function HomePage() {
         </div>
 
         <div className="featured-products-grid grid md:grid-cols-3 md:gap-6">
-          {[1, 2, 3].map((i) => (
+          {showFeaturedProducts ? featuredProducts.map((product) => (
+            <div
+              key={product.id ?? product.slug}
+              className="featured-product-card flex min-h-[220px] flex-col justify-between border border-charcoal/20 bg-white md:min-h-[330px] md:p-6"
+            >
+              <div className="featured-product-visual relative w-full overflow-hidden bg-[#e8e4df] md:mb-5 md:h-52">
+                {product.images?.[0] ? (
+                  <img src={product.images[0]} alt={product.name} className="h-full w-full object-cover" />
+                ) : (
+                  <>
+                    <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(0,0,0,0.04),transparent_65%)]" />
+                    <span className="coming-soon-placeholder absolute inset-0 flex items-center justify-center px-3 text-center font-gothic text-charcoal/80 drop-shadow-[0_1px_0_rgba(255,255,255,0.3)]">
+                      COMING<br />SOON
+                    </span>
+                  </>
+                )}
+              </div>
+              <div className="featured-product-copy">
+                <p className="featured-product-label mb-2 font-medium uppercase tracking-[0.3em] text-muted">
+                  {product.categories?.name ?? ''}
+                </p>
+                <h3 className="featured-product-name mb-2 font-sans font-semibold text-charcoal">{product.name}</h3>
+                <p className="featured-product-price text-muted">From {formatPrice(getLowestEffectivePriceCents(product))}</p>
+              </div>
+            </div>
+          )) : [1, 2, 3].map((i) => (
             <div
               key={i}
               className="featured-product-card flex min-h-[220px] flex-col justify-between border border-charcoal/20 bg-white md:min-h-[330px] md:p-6"
@@ -59,21 +117,15 @@ function HomePage() {
           </div>
 
           <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
-            {[
-              { name: 'Core Essentials', desc: 'Timeless basics for everyday motion.' },
-              { name: 'Vandal Series', desc: 'Limited editions with loud character.' },
-              { name: 'Global Capsule', desc: 'International silhouettes and textures.' },
-              { name: 'Sale', desc: 'Last chance pieces from the archive.' },
-            ].map((collection) => (
-              <div
-                key={collection.name}
-                className="flex min-h-[220px] flex-col justify-end border border-bone/20 bg-[#1a1a18] p-6"
-              >
-                <h3 className="mb-2 font-sans text-lg font-semibold text-bone">
-                  {collection.name}
-                </h3>
-                <p className="text-sm text-[#cfcdc6]">{collection.desc}</p>
-              </div>
+            {homeCollections.map((collection) => (
+              <Link key={collection.slug ?? collection.name} to={`/collections/${collection.slug}`}>
+                <div className="flex min-h-[220px] flex-col justify-end border border-bone/20 bg-[#1a1a18] p-6">
+                  <h3 className="mb-2 font-sans text-lg font-semibold text-bone">
+                    {collection.name}
+                  </h3>
+                  <p className="text-sm text-[#cfcdc6]">{collection.description ?? collection.desc}</p>
+                </div>
+              </Link>
             ))}
           </div>
         </div>
