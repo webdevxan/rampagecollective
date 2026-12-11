@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import Hero from '../components/Hero'
 import { useCollections } from '../hooks/useCollections'
@@ -10,8 +11,50 @@ import {
   getHomeCollectionsToDisplay,
   selectFeaturedProducts,
 } from '../lib/storefrontSelectors'
+import { getCardImage } from '../lib/productImages'
+
+function FeaturedProductCard({ product, hovered, onHover }) {
+  const primaryPhoto = getCardImage(product)
+  const secondaryPhoto = getCardImage(product, 1)
+  const displayedPhoto = hovered && secondaryPhoto ? secondaryPhoto : primaryPhoto
+
+  return (
+    <div
+      onMouseEnter={() => {
+        if (secondaryPhoto) onHover(product.id ?? product.slug)
+      }}
+      onMouseLeave={() => onHover(null)}
+      className="featured-product-card flex min-h-[220px] flex-col justify-between border border-charcoal/20 bg-white md:min-h-[330px] md:p-6"
+    >
+      <div className="featured-product-visual relative w-full overflow-hidden bg-[#e8e4df] md:mb-5 md:h-52">
+        {primaryPhoto ? (
+          <img
+            src={displayedPhoto.url}
+            alt={displayedPhoto.alt_text?.trim() || product.name}
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <>
+            <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(0,0,0,0.04),transparent_65%)]" />
+            <span className="coming-soon-placeholder absolute inset-0 flex items-center justify-center px-3 text-center font-gothic text-charcoal/80 drop-shadow-[0_1px_0_rgba(255,255,255,0.3)]">
+              COMING<br />SOON
+            </span>
+          </>
+        )}
+      </div>
+      <div className="featured-product-copy">
+        <p className="featured-product-label mb-2 font-medium uppercase tracking-[0.3em] text-muted">
+          {product.categories?.name ?? ''}
+        </p>
+        <h3 className="featured-product-name mb-2 font-sans font-semibold text-charcoal">{product.name}</h3>
+        <p className="featured-product-price text-muted">From {formatPrice(getLowestEffectivePriceCents(product))}</p>
+      </div>
+    </div>
+  )
+}
 
 function HomePage() {
+  const [hoveredFeaturedId, setHoveredFeaturedId] = useState(null)
   const {
     data: collections,
     loading: collectionsLoading,
@@ -56,30 +99,12 @@ function HomePage() {
 
         <div className="featured-products-grid grid md:grid-cols-3 md:gap-6">
           {showFeaturedProducts ? featuredProducts.map((product) => (
-            <div
+            <FeaturedProductCard
               key={product.id ?? product.slug}
-              className="featured-product-card flex min-h-[220px] flex-col justify-between border border-charcoal/20 bg-white md:min-h-[330px] md:p-6"
-            >
-              <div className="featured-product-visual relative w-full overflow-hidden bg-[#e8e4df] md:mb-5 md:h-52">
-                {product.images?.[0] ? (
-                  <img src={product.images[0]} alt={product.name} className="h-full w-full object-cover" />
-                ) : (
-                  <>
-                    <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(0,0,0,0.04),transparent_65%)]" />
-                    <span className="coming-soon-placeholder absolute inset-0 flex items-center justify-center px-3 text-center font-gothic text-charcoal/80 drop-shadow-[0_1px_0_rgba(255,255,255,0.3)]">
-                      COMING<br />SOON
-                    </span>
-                  </>
-                )}
-              </div>
-              <div className="featured-product-copy">
-                <p className="featured-product-label mb-2 font-medium uppercase tracking-[0.3em] text-muted">
-                  {product.categories?.name ?? ''}
-                </p>
-                <h3 className="featured-product-name mb-2 font-sans font-semibold text-charcoal">{product.name}</h3>
-                <p className="featured-product-price text-muted">From {formatPrice(getLowestEffectivePriceCents(product))}</p>
-              </div>
-            </div>
+              product={product}
+              hovered={hoveredFeaturedId === (product.id ?? product.slug)}
+              onHover={setHoveredFeaturedId}
+            />
           )) : [1, 2, 3].map((i) => (
             <div
               key={i}

@@ -10,6 +10,7 @@ import {
   saveFeaturedOrder,
   setProductFeatured,
 } from '../../lib/adminCatalog'
+import { getPrimaryPhotoUrl } from '../../lib/adminProductPhotoUtils'
 
 function AdminFeaturedPage() {
   const [featured, setFeatured] = useState([])
@@ -147,7 +148,7 @@ function AdminFeaturedPage() {
               ) : featured.map((product, index) => (
                 <article key={product.id} className="flex flex-col gap-3 border border-charcoal/15 bg-white p-4 sm:flex-row sm:items-center">
                   <div className="flex min-w-0 flex-1 items-center gap-3">
-                    {product.images?.[0] ? <img src={product.images[0]} alt="" className="h-14 w-14 shrink-0 border border-charcoal/10 object-cover" /> : <div aria-hidden="true" className="h-14 w-14 shrink-0 bg-bone" />}
+                    {getPrimaryPhotoUrl(product) ? <img src={getPrimaryPhotoUrl(product)} alt="" className="h-14 w-14 shrink-0 border border-charcoal/10 object-cover" /> : <div aria-hidden="true" className="h-14 w-14 shrink-0 bg-bone" />}
                     <div className="min-w-0">
                       <Link to={`/admin/products/${product.id}/edit`} className="break-words font-semibold underline underline-offset-4">{product.name}</Link>
                       {!product.is_active && <span className="ml-2 inline-block border border-charcoal/15 px-2 py-1 text-[10px] uppercase tracking-[0.1em]">Draft</span>}

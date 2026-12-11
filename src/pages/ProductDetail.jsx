@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useProduct } from '../hooks/useProduct'
 import {
   formatPrice,
@@ -7,11 +7,14 @@ import {
   normalizeVariantGroups,
 } from '../lib/products'
 import { describeShopError } from '../lib/describeShopError'
+import { getGalleryImages, normalizePhotoColor } from '../lib/productImages'
 
 const isOutOfStock = (variant) => !(Number(variant?.stock_quantity ?? 0) > 0)
 
 function ProductDetailPage() {
   const { slug } = useParams()
+  const location = useLocation()
+  const navigate = useNavigate()
   const { data: product, loading, error, stale, refetch } = useProduct(slug)
   const [selection, setSelection] = useState({
     productIdentity: null,
@@ -19,27 +22,68 @@ function ProductDetailPage() {
     size: '',
     color: '',
   })
+  let resolvedSelection = selection
 
   if (product) {
     const variants = product.product_variants ?? []
     const identity = product.id ?? product.slug
     const identityChanged = selection.productIdentity !== identity
-    const selectedVariantExists = variants.some(
-      (variant) => (variant.size ?? '') === selection.size && (variant.color ?? '') === selection.color,
-    )
-    const nextVariant = identityChanged || !selectedVariantExists
-      ? variants.find((variant) => !isOutOfStock(variant)) ?? variants[0]
+    const defaultVariant = variants.find((variant) => !isOutOfStock(variant)) ?? variants[0]
+    const colorOptions = normalizeVariantGroups(variants).color
+    const queryColor = identityChanged
+      ? colorOptions.find((color) => (
+        normalizePhotoColor(color) === normalizePhotoColor(new URLSearchParams(location.search).get('color'))
+      ))
       : null
-    const gallery = product.images ?? []
+    const queryVariant = queryColor
+      ? variants.find((variant) => (
+        normalizePhotoColor(variant.color) === normalizePhotoColor(queryColor)
+        && !isOutOfStock(variant)
+      )) ?? variants.find((variant) => (
+        normalizePhotoColor(variant.color) === normalizePhotoColor(queryColor)
+      ))
+      : null
+    const selectedVariantForSelection = variants.find((variant) => (
+      (variant.size ?? '') === selection.size
+      && normalizePhotoColor(variant.color) === normalizePhotoColor(selection.color)
+    ))
+    const selectedColorOption = colorOptions.find((color) => (
+      normalizePhotoColor(color) === normalizePhotoColor(selection.color)
+    ))
+    const retainedColorVariant = selectedColorOption
+      ? variants.find((variant) => (
+        normalizePhotoColor(variant.color) === normalizePhotoColor(selectedColorOption)
+        && !isOutOfStock(variant)
+      )) ?? variants.find((variant) => (
+        normalizePhotoColor(variant.color) === normalizePhotoColor(selectedColorOption)
+      ))
+      : null
+    const nextVariant = identityChanged
+      ? queryVariant ?? defaultVariant
+      : selectedVariantForSelection
+        ? null
+        : retainedColorVariant ?? defaultVariant
+    const nextColor = identityChanged
+      ? queryVariant?.color ?? queryColor ?? nextVariant?.color ?? ''
+      : selectedVariantForSelection?.color ?? selectedColorOption ?? nextVariant?.color ?? ''
+    const nextSize = identityChanged
+      ? nextVariant?.size ?? ''
+      : selectedVariantForSelection
+        ? selection.size
+        : retainedColorVariant
+          ? retainedColorVariant.size ?? ''
+          : nextVariant?.size ?? ''
+    const gallery = getGalleryImages(product, nextColor)
     const nextSelection = {
       productIdentity: identity,
-      size: nextVariant ? nextVariant.size ?? '' : selection.size,
-      color: nextVariant ? nextVariant.color ?? '' : selection.color,
-      image: identityChanged || !gallery.includes(selection.image)
-        ? gallery[0] ?? ''
+      size: nextSize,
+      color: nextColor,
+      image: identityChanged || !gallery.some((image) => image.url === selection.image)
+        ? gallery[0]?.url ?? ''
         : selection.image,
     }
 
+    resolvedSelection = nextSelection
     if (
       nextSelection.productIdentity !== selection.productIdentity
       || nextSelection.size !== selection.size
@@ -93,11 +137,12 @@ function ProductDetailPage() {
     )
   }
 
-  const gallery = product.images?.length ? product.images : []
-  const selectedSize = selection.size
-  const selectedColor = selection.color
-  const selectedImage = selection.image
-  const primaryImage = gallery.includes(selectedImage) ? selectedImage : gallery[0]
+  const gallery = getGalleryImages(product, resolvedSelection.color)
+  const selectedSize = resolvedSelection.size
+  const selectedColor = resolvedSelection.color
+  const selectedImage = resolvedSelection.image
+  const selectedPhoto = gallery.find((image) => image.url === selectedImage) ?? gallery[0]
+  const primaryImage = selectedPhoto?.url ?? ''
   const variants = product.product_variants ?? []
   const variantGroups = normalizeVariantGroups(variants)
   const selectedVariant = variants.find(
@@ -120,14 +165,34 @@ function ProductDetailPage() {
 
   const optionIsUnavailable = (key, value) => availableVariantsForOption(key, value).length === 0
 
+  const replaceColorQuery = (color) => {
+    const searchParams = new URLSearchParams(location.search)
+    if (color) searchParams.set('color', color)
+    else searchParams.delete('color')
+    const search = searchParams.toString()
+    navigate({
+      pathname: location.pathname,
+      search: search ? `?${search}` : '',
+      hash: location.hash,
+    }, { replace: true })
+  }
+
+  const getPhotoAltText = (photo) => photo?.alt_text?.trim()
+    || (photo?.color?.trim() ? `${product.name}, ${photo.color.trim()}` : product.name)
+
   const selectSize = (size) => {
     const availableVariants = availableVariantsForOption('size', size)
     const matchingVariant = availableVariants.find((variant) => variant.color === selectedColor) ?? availableVariants[0]
+    const color = matchingVariant?.color ?? ''
     setSelection((current) => ({
       ...current,
       size,
-      color: matchingVariant?.color ?? '',
+      color,
+      image: color === selectedColor
+        ? current.image
+        : getGalleryImages(product, color)[0]?.url ?? '',
     }))
+    if (color !== selectedColor) replaceColorQuery(color)
   }
 
   const selectColor = (color) => {
@@ -137,7 +202,9 @@ function ProductDetailPage() {
       ...current,
       color,
       size: matchingVariant?.size ?? '',
+      image: getGalleryImages(product, color)[0]?.url ?? '',
     }))
+    replaceColorQuery(color)
   }
 
   return (
@@ -158,7 +225,7 @@ function ProductDetailPage() {
         <div>
           <div className="overflow-hidden border border-charcoal/15 bg-white">
             {primaryImage ? (
-              <img src={primaryImage} alt={product.name} className="h-[520px] w-full object-cover" />
+              <img src={primaryImage} alt={getPhotoAltText(selectedPhoto)} className="h-[520px] w-full object-cover" />
             ) : (
               <div className="flex h-[520px] items-center justify-center bg-[#e8e4df] text-center font-gothic text-[clamp(2.6rem,4.5vw,4rem)] tracking-[0.08em] text-charcoal/80">
                 COMING<br />SOON
@@ -170,13 +237,13 @@ function ProductDetailPage() {
             <div className="mt-4 grid grid-cols-4 gap-3">
               {gallery.map((image, index) => (
                 <button
-                  key={`${image}-${index}`}
+                  key={`${image.url}-${index}`}
                   type="button"
-                  onClick={() => setSelection((current) => ({ ...current, image }))}
-                  className={`overflow-hidden border ${selectedImage === image ? 'border-charcoal' : 'border-charcoal/15'} bg-white`}
+                  onClick={() => setSelection((current) => ({ ...current, image: image.url }))}
+                  className={`overflow-hidden border ${selectedImage === image.url ? 'border-charcoal' : 'border-charcoal/15'} bg-white`}
                   aria-label={`View product image ${index + 1}`}
                 >
-                  <img src={image} alt={`${product.name} view ${index + 1}`} className="h-24 w-full object-cover" />
+                  <img src={image.url} alt={getPhotoAltText(image)} className="h-24 w-full object-cover" />
                 </button>
               ))}
             </div>

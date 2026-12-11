@@ -13,6 +13,7 @@ import ErrorNotice from '../../components/admin/ErrorNotice'
 import { useAdminErrors } from '../../components/admin/AdminErrorProvider'
 import AdminNavigation from '../../components/admin/AdminNavigation'
 import AdminInboxSummary from '../../components/admin/AdminInboxSummary'
+import { getPrimaryPhotoUrl } from '../../lib/adminProductPhotoUtils'
 
 const isLowStock = (variant) => {
   const quantity = Number(variant.stock_quantity ?? 0)
@@ -171,7 +172,7 @@ function VariantRows({ product, onSaveStock }) {
 }
 
 function ProductIdentity({ product }) {
-  const image = product.images?.[0]
+  const image = getPrimaryPhotoUrl(product)
 
   return (
     <div className="flex min-w-0 items-center gap-3">

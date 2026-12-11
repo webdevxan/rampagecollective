@@ -238,7 +238,7 @@ export const deleteCollection = async (collectionId) => {
 export const fetchFeaturedProducts = async () => {
   const client = requireSupabaseClient()
   return fetchAllRows(() => client.from('products')
-    .select('id, name, slug, images, is_active, is_featured, featured_order')
+    .select('id, name, slug, is_active, is_featured, featured_order, product_images(url, position)')
     .eq('is_featured', true)
     .order('featured_order', { ascending: true, nullsFirst: false })
     .order('name', { ascending: true }))
@@ -247,7 +247,7 @@ export const fetchFeaturedProducts = async () => {
 export const fetchAdminProductOptions = async () => {
   const client = requireSupabaseClient()
   return fetchAllRows(() => client.from('products')
-    .select('id, name, slug, images, is_active, is_featured, featured_order')
+    .select('id, name, slug, is_active, is_featured, featured_order, product_images(url, position)')
     .order('name', { ascending: true }))
 }
 

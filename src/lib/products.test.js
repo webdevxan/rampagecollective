@@ -27,11 +27,11 @@ describe('product data helpers', () => {
       categories: { name: 'Outerwear', slug: 'outerwear' },
       base_price_cents: 6500,
       compare_at_price_cents: 8000,
-      images: [
-        'https://cdn.example.com/rampage-hoodie-1.jpg',
-        'https://cdn.example.com/rampage-hoodie-2.jpg',
-        'https://cdn.example.com/rampage-hoodie-3.jpg',
-        'https://cdn.example.com/rampage-hoodie-4.jpg',
+      product_images: [
+        { url: 'https://cdn.example.com/rampage-hoodie-1.jpg', position: 1 },
+        { url: 'https://cdn.example.com/rampage-hoodie-2.jpg', position: 2 },
+        { url: 'https://cdn.example.com/rampage-hoodie-3.jpg', position: 3 },
+        { url: 'https://cdn.example.com/rampage-hoodie-4.jpg', position: 4 },
       ],
       is_active: true,
       product_variants: [
@@ -46,11 +46,11 @@ describe('product data helpers', () => {
       slug: 'rampage-hoodie',
       categories: { name: 'Outerwear', slug: 'outerwear' },
       base_price_cents: 6500,
-      images: [
-        'https://cdn.example.com/rampage-hoodie-1.jpg',
-        'https://cdn.example.com/rampage-hoodie-2.jpg',
-        'https://cdn.example.com/rampage-hoodie-3.jpg',
-        'https://cdn.example.com/rampage-hoodie-4.jpg',
+      product_images: [
+        { url: 'https://cdn.example.com/rampage-hoodie-1.jpg', position: 1 },
+        { url: 'https://cdn.example.com/rampage-hoodie-2.jpg', position: 2 },
+        { url: 'https://cdn.example.com/rampage-hoodie-3.jpg', position: 3 },
+        { url: 'https://cdn.example.com/rampage-hoodie-4.jpg', position: 4 },
       ],
       product_variants: [
         { id: 'variant-1', size: 'M', color: 'Black', stock_quantity: 3 },

@@ -1,7 +1,6 @@
 import { supabase } from './supabase'
-import { normalizeProductRecord } from './products'
 
-const PRODUCT_SELECT = 'id, category_id, name, slug, images, base_price_cents, is_active, is_featured, featured_order, created_at, categories(name), product_variants(*)'
+const PRODUCT_SELECT = 'id, category_id, name, slug, base_price_cents, is_active, is_featured, featured_order, created_at, categories(name), product_variants(*), product_images(url, position)'
 
 const requireSupabaseClient = () => {
   if (!supabase) {
@@ -22,7 +21,12 @@ export const fetchAdminProducts = async () => {
     throw error
   }
 
-  return (data ?? []).map(normalizeProductRecord)
+  return (data ?? []).map((product) => ({
+    ...product,
+    categories: product.categories ?? null,
+    product_variants: Array.isArray(product.product_variants) ? product.product_variants : [],
+    product_images: Array.isArray(product.product_images) ? product.product_images : [],
+  }))
 }
 
 export const saveProductActiveStatus = async (productId, isActive) => {

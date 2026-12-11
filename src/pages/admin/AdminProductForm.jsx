@@ -4,9 +4,12 @@ import {
   deleteProduct,
   fetchProductEditorCategories,
   fetchProductForEditing,
+  fetchProductImages,
   insertProduct,
   insertProductCategory,
   insertProductVariants,
+  deleteProductImages,
+  saveProductImages,
   syncProductVariants,
   updateProduct,
 } from '../../lib/adminProductEditor'
@@ -25,9 +28,15 @@ import {
   MAX_PRODUCT_IMAGES,
   removeAllProductImages,
   removeProductImagePaths,
-  removeProductImageUrls,
   uploadProductImage,
 } from '../../lib/adminProductImages'
+import {
+  findOrphanPhotos,
+  getDistinctProductColors,
+  groupPhotosByColor,
+  normalizePhotoColor,
+  renumberPhotoPositions,
+} from '../../lib/adminProductPhotoUtils'
 import {
   createSkuSuggestion,
   formatCentsForInput,
@@ -73,21 +82,36 @@ const serializeVariants = (variants) => JSON.stringify(variants)
 const serializeCollectionIds = (ids) => JSON.stringify([...ids].sort())
 const serializePhotos = (photos) => JSON.stringify(photos.map((photo) => (
   photo.kind === 'existing'
-    ? { key: photo.key, kind: photo.kind, url: photo.url }
+    ? {
+      key: photo.key,
+      kind: photo.kind,
+      id: photo.id,
+      url: photo.url,
+      storagePath: photo.storagePath,
+      color: photo.color,
+      altText: photo.altText,
+    }
     : {
       key: photo.key,
       kind: photo.kind,
       name: photo.file.name,
       size: photo.file.size,
       lastModified: photo.file.lastModified,
+      color: photo.color,
+      altText: photo.altText,
     }
 )))
 
-const existingPhoto = (url) => ({
-  key: makeRowKey(),
+const existingPhoto = (image) => ({
+  key: image.id,
+  id: image.id,
   kind: 'existing',
-  url,
-  previewUrl: url,
+  url: image.url,
+  storagePath: image.storage_path,
+  color: image.color ?? null,
+  altText: image.alt_text ?? '',
+  position: image.position,
+  previewUrl: image.url,
 })
 
 const detailsToText = (details) => {
@@ -107,7 +131,7 @@ const variantFromDatabase = (variant) => ({
   price_override: formatCentsForInput(variant.price_override_cents),
 })
 
-const createSavePayload = (form, images, includeImages) => {
+const createSavePayload = (form, includeFeaturedDefaults) => {
   const product = {
     category_id: form.category_id || null,
     name: form.name.trim(),
@@ -121,10 +145,9 @@ const createSavePayload = (form, images, includeImages) => {
       ? parseDollarsToCents(form.compare_at_price)
       : null,
     is_active: form.is_active,
-    images,
   }
 
-  if (includeImages) {
+  if (includeFeaturedDefaults) {
     product.is_featured = false
     product.featured_order = null
   }
@@ -178,7 +201,7 @@ function AdminProductForm({ mode, productId }) {
   const [selectedCollectionIds, setSelectedCollectionIds] = useState([])
   const [collectionBaseline, setCollectionBaseline] = useState('[]')
   const [originalVariants, setOriginalVariants] = useState([])
-  const [originalImages, setOriginalImages] = useState([])
+  const [originalPhotoRows, setOriginalPhotoRows] = useState([])
   const [productBaseline, setProductBaseline] = useState(() => serializeProductFields(form))
   const [variantBaseline, setVariantBaseline] = useState(() => serializeVariants(form.variants))
   const [photoBaseline, setPhotoBaseline] = useState(() => serializePhotos([]))
@@ -194,6 +217,8 @@ function AdminProductForm({ mode, productId }) {
   const [saving, setSaving] = useState(false)
   const [photoError, setPhotoError] = useState(null)
   const [uploadProgress, setUploadProgress] = useState('')
+  const [photoFilter, setPhotoFilter] = useState('')
+  const [batchPhotoColor, setBatchPhotoColor] = useState('')
   const [isDragging, setIsDragging] = useState(false)
   const [categoryName, setCategoryName] = useState('')
   const [categoryError, setCategoryError] = useState(null)
@@ -227,11 +252,12 @@ function AdminProductForm({ mode, productId }) {
         const collectionsRequest = fetchCollectionEditorData()
         const productRequest = isEdit ? fetchProductForEditing(productId) : Promise.resolve(null)
         const membershipsRequest = isEdit ? fetchProductCollectionIds(productId) : Promise.resolve([])
-        const [loadedCategories, catalogData, product, productCollectionIds] = await Promise.all([
+        const [loadedCategories, catalogData, product, productCollectionIds, productImages] = await Promise.all([
           categoryRequest,
           collectionsRequest,
           productRequest,
           membershipsRequest,
+          isEdit ? fetchProductImages(productId) : Promise.resolve([]),
         ])
 
         if (!active) return
@@ -239,6 +265,8 @@ function AdminProductForm({ mode, productId }) {
         setAvailableCollections(catalogData.collections)
         setSelectedCollectionIds(productCollectionIds)
         setCollectionBaseline(serializeCollectionIds(productCollectionIds))
+        setPhotoFilter('')
+        setBatchPhotoColor('')
 
         if (isEdit && !product) {
           setNotFound(true)
@@ -266,15 +294,12 @@ function AdminProductForm({ mode, productId }) {
             color: variant.color ?? null,
             price_override_cents: variant.price_override_cents ?? null,
           }))
-          const imageUrls = Array.isArray(product.images)
-            ? product.images.filter((url) => typeof url === 'string')
-            : []
-          const nextPhotos = imageUrls.map(existingPhoto)
+          const nextPhotos = productImages.map(existingPhoto)
 
           setForm(nextForm)
           setPhotos(nextPhotos)
           setOriginalVariants(original)
-          setOriginalImages(imageUrls)
+          setOriginalPhotoRows(productImages)
           setProductBaseline(serializeProductFields(nextForm))
           setVariantBaseline(serializeVariants(nextForm.variants))
           setPhotoBaseline(serializePhotos(nextPhotos))
@@ -285,7 +310,7 @@ function AdminProductForm({ mode, productId }) {
           setForm(nextForm)
           setPhotos([])
           setOriginalVariants([])
-          setOriginalImages([])
+          setOriginalPhotoRows([])
           setProductBaseline(serializeProductFields(nextForm))
           setVariantBaseline(serializeVariants(nextForm.variants))
           setPhotoBaseline(serializePhotos([]))
@@ -320,6 +345,23 @@ function AdminProductForm({ mode, productId }) {
     )
   const blocker = useBlocker(isDirty)
   const basePriceCents = parseDollarsToCents(form.base_price)
+  const productColors = getDistinctProductColors(form.variants)
+  const orphanPhotos = findOrphanPhotos(photos, form.variants)
+  const photoGroups = groupPhotosByColor(photos)
+  const photoFilters = [...productColors.map((color) => ({
+    key: normalizePhotoColor(color),
+    color,
+  }))]
+  for (const photo of photos) {
+    const color = String(photo.color ?? '').trim()
+    const key = normalizePhotoColor(color)
+    if (key && !photoFilters.some((filter) => filter.key === key)) {
+      photoFilters.push({ key, color })
+    }
+  }
+  const effectiveBatchPhotoColor = productColors.find((color) =>
+    normalizePhotoColor(color) === normalizePhotoColor(batchPhotoColor),
+  ) ?? ''
 
   useEffect(() => {
     if (!isDirty) return undefined
@@ -367,6 +409,8 @@ function AdminProductForm({ mode, productId }) {
           key: makeRowKey(),
           kind: 'new',
           file,
+          color: effectiveBatchPhotoColor || null,
+          altText: '',
           previewUrl,
         })
         remainingSlots -= 1
@@ -379,7 +423,7 @@ function AdminProductForm({ mode, productId }) {
       setPhotos((current) => [...current, ...additions])
     }
     setPhotoError(rejected.length > 0
-      ? { message: rejected.join('\n'), details: 'Photo file validation' }
+      ? describeError(new Error(rejected.join('\n')), 'Adding photos failed')
       : null)
   }
 
@@ -396,6 +440,7 @@ function AdminProductForm({ mode, productId }) {
       }
     }
     setPhotos((current) => current.filter((item) => item.key !== key))
+    if (photoFilter && normalizePhotoColor(photo?.color) === photoFilter) setPhotoFilter('')
   }
 
   const movePhoto = (index, destination) => {
@@ -418,6 +463,18 @@ function AdminProductForm({ mode, productId }) {
     })
   }
 
+  const updatePhoto = (key, fields) => {
+    const photo = photos.find((item) => item.key === key)
+    setPhotos((current) => current.map((photo) => (
+      photo.key === key ? { ...photo, ...fields } : photo
+    )))
+    if (photoFilter && fields.color !== undefined
+      && normalizePhotoColor(photo?.color) === photoFilter) {
+      setPhotoFilter('')
+    }
+    setPhotoError(null)
+  }
+
   const updateField = (fieldName, value) => {
     setFieldErrors({})
     setForm((current) => {
@@ -431,6 +488,7 @@ function AdminProductForm({ mode, productId }) {
 
   const updateVariant = (key, fieldName, value) => {
     setFieldErrors({})
+    setPhotoError(null)
     setForm((current) => ({
       ...current,
       variants: current.variants.map((variant) =>
@@ -633,7 +691,7 @@ function AdminProductForm({ mode, productId }) {
     }
 
     return {
-      product: createSavePayload(form, [], !isEdit),
+      product: createSavePayload(form, !isEdit),
       variants: form.variants.map(createVariantPayload),
       baseCents,
       compareCents,
@@ -673,9 +731,10 @@ function AdminProductForm({ mode, productId }) {
         if (photo.kind !== 'new') return photo
         const result = uploaded.get(photo.key)
         return {
-          key: photo.key,
+          ...photo,
           kind: 'existing',
           url: result.url,
+          storagePath: result.path,
           previewUrl: result.url,
         }
       }),
@@ -686,6 +745,10 @@ function AdminProductForm({ mode, productId }) {
     event.preventDefault()
     setFormError(null)
     setPhotoError(null)
+    if (orphanPhotos.length > 0) {
+      return
+    }
+
     const validated = validate()
     if (!validated) return
 
@@ -700,7 +763,7 @@ function AdminProductForm({ mode, productId }) {
     setSaving(true)
     setUploadProgress('')
     let uploadedPaths = []
-    let productImagesCommitted = false
+    let photoDetailsSaved = false
     let uploadedCleanupError = null
     let photoCleanupWarning = null
     let targetProductId = isEdit ? productId : createdProductIdRef.current
@@ -728,7 +791,7 @@ function AdminProductForm({ mode, productId }) {
           }
         }
 
-        const description = describeError(originalError, 'Image upload failed')
+        const description = describeError(originalError, 'Uploading photos failed')
         if (cleanupError) {
           const cleanupDescription = describeError(cleanupError, 'Cleanup failed')
           description.message = `${description.message} ${cleanupDescription.message}`
@@ -740,8 +803,7 @@ function AdminProductForm({ mode, productId }) {
       }
 
       uploadedPaths = uploadResult.paths
-      const imageUrls = uploadResult.photos.map((photo) => photo.url)
-      const productPayload = { ...validated.product, images: imageUrls }
+      const productPayload = validated.product
       setUploadProgress('Saving product…')
 
       if (!isEdit) {
@@ -754,7 +816,6 @@ function AdminProductForm({ mode, productId }) {
             ...productPayload,
           }))
           createdProductIdRef.current = newProductId
-          productImagesCommitted = true
         }
 
         if (!createdProductVariantsSavedRef.current) {
@@ -768,7 +829,6 @@ function AdminProductForm({ mode, productId }) {
             try {
               await deleteProduct(newProductId)
               createdProductIdRef.current = null
-              productImagesCommitted = false
             } catch (cleanupError) {
               logDatabaseError(cleanupError)
               rollbackError = cleanupError
@@ -776,44 +836,69 @@ function AdminProductForm({ mode, productId }) {
             throw new SaveStepError('variants', error, rollbackError)
           }
         }
-
-        const savedPhotos = uploadResult.photos
-        setPhotos(savedPhotos)
-        setOriginalImages(savedPhotos.map((photo) => photo.url))
-        setPhotoBaseline(serializePhotos(savedPhotos))
-        setProductBaseline(serializeProductFields(form))
-        setVariantBaseline(serializeVariants(form.variants))
       } else {
         await saveWithStep('product', () => updateProduct(productId, productPayload))
-        productImagesCommitted = true
+      }
 
-        const savedPhotos = uploadResult.photos
-        const savedImageUrls = savedPhotos.map((photo) => photo.url)
-        photos
-          .filter((photo) => photo.kind === 'new')
-          .forEach((photo) => {
-            if (objectUrlsRef.current.delete(photo.previewUrl)) {
-              URL.revokeObjectURL(photo.previewUrl)
-            }
-          })
-        setPhotos(savedPhotos)
-        setOriginalImages(savedImageUrls)
-        setProductBaseline(serializeProductFields(form))
-        setPhotoBaseline(serializePhotos(savedPhotos))
-
-        const savedUrlSet = new Set(savedImageUrls)
-        const removedImageUrls = originalImages.filter((url) => !savedUrlSet.has(url))
-        if (removedImageUrls.length > 0) {
-          setUploadProgress('Cleaning up removed photos…')
-          try {
-            await removeProductImageUrls(productId, removedImageUrls)
-          } catch (error) {
-            logDatabaseError(error)
-            photoCleanupWarning = describeError(error, 'Removing old photos')
-            if (isExpiredSessionError(error)) handleExpiredSession(photoCleanupWarning)
+      setUploadProgress('Saving photo details…')
+      const photosForSave = renumberPhotoPositions(uploadResult.photos).map((photo) => {
+        if (productColors.length < 2 || !photo.color) return photo
+        const matchingColor = productColors.find((color) =>
+          normalizePhotoColor(color) === normalizePhotoColor(photo.color),
+        )
+        return matchingColor ? { ...photo, color: matchingColor } : photo
+      })
+      const savedPhotoRows = await saveWithStep(
+        'photo details',
+        () => saveProductImages(targetProductId, photosForSave),
+      )
+      photoDetailsSaved = true
+      const savedPhotos = savedPhotoRows.map((row, index) => ({
+        ...photosForSave[index],
+        id: row.id,
+        kind: 'existing',
+        url: row.url,
+        storagePath: row.storage_path,
+        color: row.color ?? null,
+        altText: row.alt_text ?? '',
+        position: row.position,
+        previewUrl: row.url,
+      }))
+      photos
+        .filter((photo) => photo.kind === 'new')
+        .forEach((photo) => {
+          if (objectUrlsRef.current.delete(photo.previewUrl)) {
+            URL.revokeObjectURL(photo.previewUrl)
           }
-        }
+        })
+      setPhotos(savedPhotos)
 
+      const savedPhotoIds = new Set(savedPhotoRows.map((row) => row.id))
+      const removedRows = originalPhotoRows.filter((row) => !savedPhotoIds.has(row.id))
+      const deletedRows = await saveWithStep(
+        'removed photo rows',
+        () => deleteProductImages(targetProductId, removedRows.map((row) => row.id)),
+      )
+      if (deletedRows.length > 0) {
+        setUploadProgress('Cleaning up removed photos…')
+        try {
+          await removeProductImagePaths(
+            targetProductId,
+            deletedRows.map((row) => row.storage_path).filter(Boolean),
+          )
+        } catch (error) {
+          logDatabaseError(error)
+          photoCleanupWarning = describeError(error, 'Removing old photos')
+          if (isExpiredSessionError(error)) handleExpiredSession(photoCleanupWarning)
+        }
+      }
+
+      setOriginalPhotoRows(savedPhotoRows)
+      setPhotoBaseline(serializePhotos(savedPhotos))
+      setProductBaseline(serializeProductFields(form))
+      if (!isEdit) {
+        setVariantBaseline(serializeVariants(form.variants))
+      } else {
         setUploadProgress('Saving variants…')
         await saveWithStep(
           'variants',
@@ -834,7 +919,7 @@ function AdminProductForm({ mode, productId }) {
         state: { message: 'Product saved.', warning: photoCleanupWarning },
       })
     } catch (error) {
-      if (!productImagesCommitted && uploadedPaths.length > 0) {
+      if (!photoDetailsSaved && uploadedPaths.length > 0) {
         try {
           await removeProductImagePaths(targetProductId, uploadedPaths)
         } catch (cleanupError) {
@@ -844,9 +929,12 @@ function AdminProductForm({ mode, productId }) {
       }
 
       if (error instanceof SaveStepError) {
+        const context = error.step === 'photo details'
+          ? 'Saving photo details failed'
+          : `Saving product ${error.step}`
         const description = describeError(
           error.originalError,
-          `Saving product ${error.step}`,
+          context,
         )
         if (!isEdit && error.step === 'collections' && createdProductIdRef.current) {
           description.message = `The product was saved, but saving its collections failed; some changes may already have been applied. ${description.message} Retry to finish saving.`
@@ -1177,6 +1265,23 @@ function AdminProductForm({ mode, productId }) {
               <p className="mt-1 text-sm text-muted">JPEG, PNG, or WebP; up to 5 MB each and 8 photos total.</p>
             </div>
 
+            {productColors.length >= 2 && (
+              <div className="max-w-sm">
+                <label htmlFor="batch-photo-color" className="mb-2 block text-sm font-medium">Add as</label>
+                <select
+                  id="batch-photo-color"
+                  value={effectiveBatchPhotoColor}
+                  onChange={(event) => setBatchPhotoColor(event.target.value)}
+                  className="h-11 w-full border border-charcoal/20 bg-white px-3 text-base"
+                >
+                  <option value="">All colors</option>
+                  {productColors.map((color) => (
+                    <option key={normalizePhotoColor(color)} value={color}>{color}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div
               onDragOver={(event) => {
                 event.preventDefault()
@@ -1221,14 +1326,73 @@ function AdminProductForm({ mode, productId }) {
               />
             )}
 
+            {orphanPhotos.length > 0 && (
+              <div className="space-y-3">
+                <ErrorNotice error={describeError(
+                  new Error('Some photos are tagged with colors that are no longer in the variants.'),
+                  'Saving photos failed',
+                )} />
+                <ul className="list-inside list-disc space-y-1 text-sm text-charcoal">
+                  {orphanPhotos.map((photo) => (
+                    <li key={photo.key}>
+                      {photo.file?.name || photo.altText || `Photo ${photos.indexOf(photo) + 1}`}
+                      {' — '}
+                      {String(photo.color).trim()}
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const orphanKeys = new Set(orphanPhotos.map((photo) => photo.key))
+                    setPhotos((current) => current.map((photo) => (
+                      orphanKeys.has(photo.key) ? { ...photo, color: null } : photo
+                    )))
+                    setPhotoError(null)
+                  }}
+                  className="min-h-11 w-full border border-charcoal/20 px-4 text-sm font-medium sm:w-auto"
+                >
+                  Move these to All colors
+                </button>
+              </div>
+            )}
+
             {photos.length > 0 && (
-              <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                {photos.map((photo, index) => (
+              <>
+                <div role="tablist" aria-label="Filter photos by color" className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={photoFilter === ''}
+                    onClick={() => setPhotoFilter('')}
+                    className={`min-h-11 border px-3 text-sm ${photoFilter === '' ? 'border-charcoal bg-charcoal text-bone' : 'border-charcoal/20'}`}
+                  >
+                    All photos ({photos.length})
+                  </button>
+                  {photoFilters.map(({ key, color }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={photoFilter === key}
+                      onClick={() => setPhotoFilter(key)}
+                      className={`min-h-11 border px-3 text-sm ${photoFilter === key ? 'border-charcoal bg-charcoal text-bone' : 'border-charcoal/20'}`}
+                    >
+                      {color} ({photoGroups.get(key)?.length ?? 0})
+                    </button>
+                  ))}
+                </div>
+                <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                {photos.map((photo, index) => ({ photo, index }))
+                  .filter(({ photo }) => (
+                    photoFilter === '' || normalizePhotoColor(photo.color) === photoFilter
+                  ))
+                  .map(({ photo, index }) => (
                   <li key={photo.key} className="min-w-0 border border-charcoal/15 bg-white p-2">
                     <div className="relative">
                       <img
                         src={photo.previewUrl}
-                        alt={`Product photo ${index + 1}`}
+                        alt={photo.altText || `Product photo ${index + 1}`}
                         className="h-32 w-full bg-bone object-cover"
                       />
                       {index === 0 && (
@@ -1240,6 +1404,51 @@ function AdminProductForm({ mode, productId }) {
                     <div className="mt-2 flex min-h-5 items-center justify-between gap-2 text-[10px] text-muted">
                       <span className="truncate">{photo.kind === 'new' ? photo.file.name : 'Saved photo'}</span>
                       {photo.kind === 'new' && <span className="shrink-0">Not saved yet</span>}
+                    </div>
+                    <span className="mt-2 inline-flex max-w-full truncate border border-charcoal/10 bg-bone px-2 py-1 text-xs text-charcoal">
+                      {photo.color?.trim() || 'All colors'}
+                    </span>
+                    {productColors.length >= 2 && (
+                      <div className="mt-2">
+                        <label htmlFor={`photo-color-${photo.key}`} className="mb-1 block text-xs font-medium">
+                          Shows for
+                        </label>
+                        <select
+                          id={`photo-color-${photo.key}`}
+                          aria-label={`Shows for photo ${index + 1}`}
+                          value={productColors.find((color) =>
+                            normalizePhotoColor(color) === normalizePhotoColor(photo.color),
+                          ) ?? (photo.color && orphanPhotos.some((orphan) => orphan.key === photo.key)
+                            ? photo.color
+                            : '')}
+                          onChange={(event) => updatePhoto(photo.key, {
+                            color: event.target.value || null,
+                          })}
+                          className="h-11 w-full border border-charcoal/20 bg-white px-2 text-sm"
+                        >
+                          <option value="">All colors</option>
+                          {productColors.map((color) => (
+                            <option key={normalizePhotoColor(color)} value={color}>{color}</option>
+                          ))}
+                          {photo.color && orphanPhotos.some((orphan) => orphan.key === photo.key) && (
+                            <option value={photo.color}>{photo.color} (not in variants)</option>
+                          )}
+                        </select>
+                      </div>
+                    )}
+                    <div className="mt-2">
+                      <label htmlFor={`photo-alt-${photo.key}`} className="mb-1 block text-xs font-medium">
+                        Alt text
+                      </label>
+                      <input
+                        id={`photo-alt-${photo.key}`}
+                        type="text"
+                        maxLength={160}
+                        value={photo.altText}
+                        onChange={(event) => updatePhoto(photo.key, { altText: event.target.value })}
+                        placeholder={`${form.name || 'Product name'} - ${photo.color?.trim() || 'All colors'}`}
+                        className="h-11 w-full min-w-0 border border-charcoal/20 px-2 text-sm"
+                      />
                     </div>
                     <div className="mt-2 grid grid-cols-2 gap-2">
                       <button
@@ -1281,6 +1490,7 @@ function AdminProductForm({ mode, productId }) {
                   </li>
                 ))}
               </ul>
+              </>
             )}
           </section>
 

@@ -21,12 +21,60 @@ export const fetchProductEditorCategories = async () => {
 export const fetchProductForEditing = async (productId) => {
   const { data, error } = await requireSupabaseClient()
     .from('products')
-    .select('id, category_id, name, slug, short_description, description, details, tags, images, base_price_cents, compare_at_price_cents, is_active, is_featured, featured_order, product_variants(*)')
+    .select('id, category_id, name, slug, short_description, description, details, tags, base_price_cents, compare_at_price_cents, is_active, is_featured, featured_order, product_variants(*)')
     .eq('id', productId)
     .maybeSingle()
 
   if (error) throw error
   return data
+}
+
+export const fetchProductImages = async (productId) => {
+  const { data, error } = await requireSupabaseClient()
+    .from('product_images')
+    .select('id, product_id, url, storage_path, color, alt_text, position, created_at')
+    .eq('product_id', productId)
+    .order('position', { ascending: true })
+    .order('created_at', { ascending: true })
+
+  if (error) throw error
+  return data ?? []
+}
+
+export const saveProductImages = async (productId, photos) => {
+  if (photos.length === 0) return []
+
+  const rows = photos.map((photo, index) => ({
+    ...(photo.id ? { id: photo.id } : {}),
+    product_id: productId,
+    url: photo.url,
+    storage_path: photo.storagePath,
+    color: String(photo.color ?? '').trim() || null,
+    alt_text: photo.altText.trim() || null,
+    position: index + 1,
+  }))
+  const { data, error } = await requireSupabaseClient()
+    .from('product_images')
+    .upsert(rows, { onConflict: 'id' })
+    .select('id, product_id, url, storage_path, color, alt_text, position, created_at')
+    .order('position', { ascending: true })
+
+  if (error) throw error
+  return data ?? []
+}
+
+export const deleteProductImages = async (productId, imageIds) => {
+  if (imageIds.length === 0) return []
+
+  const { data, error } = await requireSupabaseClient()
+    .from('product_images')
+    .delete()
+    .eq('product_id', productId)
+    .in('id', imageIds)
+    .select('id, storage_path')
+
+  if (error) throw error
+  return data ?? []
 }
 
 export const insertProductCategory = async (name, slug) => {

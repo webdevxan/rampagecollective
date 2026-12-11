@@ -7,6 +7,7 @@ const COLLECTION_PRODUCT_REALTIME_TABLES = [
   'product_collections',
   'products',
   'product_variants',
+  'product_images',
 ]
 
 export function useCollectionProducts(collectionId) {

@@ -1,7 +1,8 @@
 import { supabase } from './supabase'
+import { orderProductImages } from './productImages'
 
 const CURRENCY_CODE = 'USD'
-export const PRODUCT_SELECT = 'id, category_id, name, slug, short_description, description, details, tags, images, base_price_cents, compare_at_price_cents, is_active, is_featured, featured_order, created_at, updated_at, categories(name, slug), product_variants(*)'
+export const PRODUCT_SELECT = 'id, category_id, name, slug, short_description, description, details, tags, base_price_cents, compare_at_price_cents, is_active, is_featured, featured_order, created_at, updated_at, categories(name, slug), product_variants(*), product_images(url, color, alt_text, position)'
 
 export const SUPABASE_NOT_CONFIGURED_MESSAGE =
   "The store isn't connected to its database yet. Check the Supabase environment variables."
@@ -39,7 +40,7 @@ export const getLowestEffectivePriceCents = (product) => {
 
 export const normalizeProductRecord = (product = {}) => ({
   ...product,
-  images: Array.isArray(product.images) ? product.images.filter(Boolean) : [],
+  product_images: orderProductImages(product.product_images),
   categories: product.categories ?? null,
   product_variants: Array.isArray(product.product_variants) ? product.product_variants : [],
 })

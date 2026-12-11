@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase'
 import { SUPABASE_NOT_CONFIGURED_MESSAGE } from '../lib/products'
 
 let fallbackChannelId = 0
-const DEFAULT_REALTIME_TABLES = ['products', 'product_variants']
+const DEFAULT_REALTIME_TABLES = ['products', 'product_variants', 'product_images']
 const NOT_CONFIGURED_ERROR = new Error(SUPABASE_NOT_CONFIGURED_MESSAGE)
 
 const getChannelId = () =>
