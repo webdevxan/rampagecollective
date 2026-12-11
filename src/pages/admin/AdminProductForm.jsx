@@ -27,14 +27,17 @@ import {
   MAX_PRODUCT_IMAGE_BYTES,
   MAX_PRODUCT_IMAGES,
   removeAllProductImages,
-  removeProductImagePaths,
+  removeUnreferencedProductImagePaths,
   uploadProductImage,
 } from '../../lib/adminProductImages'
 import {
+  ensureNewProductImageIds,
   findOrphanPhotos,
   getDistinctProductColors,
+  getRemovedProductImageIds,
   groupPhotosByColor,
   normalizePhotoColor,
+  prepareProductImageRows,
   renumberPhotoPositions,
 } from '../../lib/adminProductPhotoUtils'
 import {
@@ -216,6 +219,7 @@ function AdminProductForm({ mode, productId }) {
   const [formError, setFormError] = useState(null)
   const [saving, setSaving] = useState(false)
   const [photoError, setPhotoError] = useState(null)
+  const [photoDeletionConfirmationOpen, setPhotoDeletionConfirmationOpen] = useState(false)
   const [uploadProgress, setUploadProgress] = useState('')
   const [photoFilter, setPhotoFilter] = useState('')
   const [batchPhotoColor, setBatchPhotoColor] = useState('')
@@ -232,6 +236,7 @@ function AdminProductForm({ mode, productId }) {
   const fileInputRef = useRef(null)
   const createdProductIdRef = useRef(null)
   const createdProductVariantsSavedRef = useRef(false)
+  const saveInProgressRef = useRef(false)
 
   useEffect(() => () => {
     objectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
@@ -402,11 +407,18 @@ function AdminProductForm({ mode, productId }) {
         continue
       }
 
+      const id = globalThis.crypto?.randomUUID?.()
+      if (!id) {
+        rejected.push(`${file.name}: A secure browser context is required to add product photos.`)
+        continue
+      }
+
       try {
         const previewUrl = URL.createObjectURL(file)
         objectUrlsRef.current.add(previewUrl)
         additions.push({
           key: makeRowKey(),
+          id,
           kind: 'new',
           file,
           color: effectiveBatchPhotoColor || null,
@@ -700,21 +712,30 @@ function AdminProductForm({ mode, productId }) {
 
   const saveWithStep = async (step, operation) => {
     try {
-      await operation()
+      return await operation()
     } catch (error) {
       logDatabaseError(error)
       throw new SaveStepError(step, error)
     }
   }
 
-  const uploadNewPhotos = async (targetProductId) => {
-    const newPhotos = photos.filter((photo) => photo.kind === 'new')
+  const uploadNewPhotos = async (targetProductId, sourcePhotos) => {
+    const newPhotos = sourcePhotos.filter((photo) => photo.kind === 'new')
     const uploaded = new Map()
     const paths = []
+    const photosToUpload = []
 
-    for (let index = 0; index < newPhotos.length; index += 1) {
-      const photo = newPhotos[index]
-      setUploadProgress(`Uploading ${index + 1} of ${newPhotos.length}…`)
+    for (const photo of newPhotos) {
+      if (photo.url && photo.storagePath) {
+        uploaded.set(photo.key, { path: photo.storagePath, url: photo.url })
+      } else {
+        photosToUpload.push(photo)
+      }
+    }
+
+    for (let index = 0; index < photosToUpload.length; index += 1) {
+      const photo = photosToUpload[index]
+      setUploadProgress(`Uploading ${index + 1} of ${photosToUpload.length}…`)
 
       try {
         const result = await uploadProductImage(targetProductId, photo.file)
@@ -727,22 +748,21 @@ function AdminProductForm({ mode, productId }) {
 
     return {
       paths,
-      photos: photos.map((photo) => {
+      photos: sourcePhotos.map((photo) => {
         if (photo.kind !== 'new') return photo
         const result = uploaded.get(photo.key)
         return {
           ...photo,
-          kind: 'existing',
           url: result.url,
           storagePath: result.path,
-          previewUrl: result.url,
         }
       }),
     }
   }
 
-  const handleSave = async (event) => {
-    event.preventDefault()
+  const handleSave = async (event, confirmEmptyPhotoRemoval = false) => {
+    event?.preventDefault()
+    if (saveInProgressRef.current) return
     setFormError(null)
     setPhotoError(null)
     if (orphanPhotos.length > 0) {
@@ -760,6 +780,8 @@ function AdminProductForm({ mode, productId }) {
       return
     }
 
+    setPhotoDeletionConfirmationOpen(false)
+    saveInProgressRef.current = true
     setSaving(true)
     setUploadProgress('')
     let uploadedPaths = []
@@ -767,12 +789,28 @@ function AdminProductForm({ mode, productId }) {
     let uploadedCleanupError = null
     let photoCleanupWarning = null
     let targetProductId = isEdit ? productId : createdProductIdRef.current
+    let databasePhotoRows = originalPhotoRows
 
     try {
       if (!isEdit && !targetProductId) targetProductId = globalThis.crypto.randomUUID()
+      if (photos.length === 0) {
+        setUploadProgress('Checking saved photos…')
+        databasePhotoRows = await saveWithStep(
+          'photo check',
+          () => fetchProductImages(targetProductId),
+        )
+        setOriginalPhotoRows(databasePhotoRows)
+        if (!confirmEmptyPhotoRemoval && databasePhotoRows.length > 0) {
+          setPhotoDeletionConfirmationOpen(true)
+          return
+        }
+      }
+
       let uploadResult
       try {
-        uploadResult = await uploadNewPhotos(targetProductId)
+        const photosWithIds = ensureNewProductImageIds(photos)
+        setPhotos(photosWithIds)
+        uploadResult = await uploadNewPhotos(targetProductId, photosWithIds)
       } catch (error) {
         const originalError = error instanceof ImageUploadFailure
           ? error.originalError
@@ -784,7 +822,7 @@ function AdminProductForm({ mode, productId }) {
 
         if (pathsToRemove.length > 0) {
           try {
-            await removeProductImagePaths(targetProductId, pathsToRemove)
+            await removeUnreferencedProductImagePaths(targetProductId, pathsToRemove)
           } catch (removeError) {
             logDatabaseError(removeError)
             cleanupError = removeError
@@ -802,7 +840,8 @@ function AdminProductForm({ mode, productId }) {
         return
       }
 
-      uploadedPaths = uploadResult.paths
+      uploadedPaths = Array.isArray(uploadResult?.paths) ? uploadResult.paths : []
+      setPhotos(uploadResult.photos)
       const productPayload = validated.product
       setUploadProgress('Saving product…')
 
@@ -841,50 +880,41 @@ function AdminProductForm({ mode, productId }) {
       }
 
       setUploadProgress('Saving photo details…')
-      const photosForSave = renumberPhotoPositions(uploadResult.photos).map((photo) => {
+      const orderedPhotos = renumberPhotoPositions(uploadResult.photos).map((photo) => {
         if (productColors.length < 2 || !photo.color) return photo
         const matchingColor = productColors.find((color) =>
           normalizePhotoColor(color) === normalizePhotoColor(photo.color),
         )
         return matchingColor ? { ...photo, color: matchingColor } : photo
       })
-      const savedPhotoRows = await saveWithStep(
-        'photo details',
-        () => saveProductImages(targetProductId, photosForSave),
+      const {
+        photos: photosForSave,
+        newRows: newPhotoRows,
+        existingRows: existingPhotoRows,
+      } = prepareProductImageRows(
+        targetProductId,
+        orderedPhotos,
       )
-      photoDetailsSaved = true
-      const savedPhotos = savedPhotoRows.map((row, index) => ({
-        ...photosForSave[index],
-        id: row.id,
-        kind: 'existing',
-        url: row.url,
-        storagePath: row.storage_path,
-        color: row.color ?? null,
-        altText: row.alt_text ?? '',
-        position: row.position,
-        previewUrl: row.url,
-      }))
-      photos
-        .filter((photo) => photo.kind === 'new')
-        .forEach((photo) => {
-          if (objectUrlsRef.current.delete(photo.previewUrl)) {
-            URL.revokeObjectURL(photo.previewUrl)
-          }
-        })
-      setPhotos(savedPhotos)
-
-      const savedPhotoIds = new Set(savedPhotoRows.map((row) => row.id))
-      const removedRows = originalPhotoRows.filter((row) => !savedPhotoIds.has(row.id))
+      setPhotos(photosForSave)
+      await saveWithStep(
+        'photo details',
+        () => saveProductImages(targetProductId, newPhotoRows, existingPhotoRows),
+      )
+      const removedPhotoIds = getRemovedProductImageIds(databasePhotoRows, photosForSave)
       const deletedRows = await saveWithStep(
         'removed photo rows',
-        () => deleteProductImages(targetProductId, removedRows.map((row) => row.id)),
+        () => deleteProductImages(targetProductId, removedPhotoIds),
       )
-      if (deletedRows.length > 0) {
+      photoDetailsSaved = true
+      const removedStoragePaths = (Array.isArray(deletedRows) ? deletedRows : [])
+        .map((row) => row.storage_path)
+        .filter(Boolean)
+      if (removedStoragePaths.length > 0) {
         setUploadProgress('Cleaning up removed photos…')
         try {
-          await removeProductImagePaths(
+          await removeUnreferencedProductImagePaths(
             targetProductId,
-            deletedRows.map((row) => row.storage_path).filter(Boolean),
+            removedStoragePaths,
           )
         } catch (error) {
           logDatabaseError(error)
@@ -893,7 +923,21 @@ function AdminProductForm({ mode, productId }) {
         }
       }
 
-      setOriginalPhotoRows(savedPhotoRows)
+      const refreshedPhotoRows = await saveWithStep(
+        'photo refresh',
+        () => fetchProductImages(targetProductId),
+      )
+      const savedPhotos = (Array.isArray(refreshedPhotoRows) ? refreshedPhotoRows : [])
+        .map(existingPhoto)
+      photosForSave
+        .filter((photo) => photo.kind === 'new')
+        .forEach((photo) => {
+          if (objectUrlsRef.current.delete(photo.previewUrl)) {
+            URL.revokeObjectURL(photo.previewUrl)
+          }
+        })
+      setPhotos(savedPhotos)
+      setOriginalPhotoRows(Array.isArray(refreshedPhotoRows) ? refreshedPhotoRows : [])
       setPhotoBaseline(serializePhotos(savedPhotos))
       setProductBaseline(serializeProductFields(form))
       if (!isEdit) {
@@ -921,7 +965,15 @@ function AdminProductForm({ mode, productId }) {
     } catch (error) {
       if (!photoDetailsSaved && uploadedPaths.length > 0) {
         try {
-          await removeProductImagePaths(targetProductId, uploadedPaths)
+          const removedPaths = await removeUnreferencedProductImagePaths(targetProductId, uploadedPaths)
+          if (removedPaths.length > 0) {
+            const removedPathSet = new Set(removedPaths)
+            setPhotos((current) => current.map((photo) => (
+              removedPathSet.has(photo.storagePath)
+                ? { ...photo, url: undefined, storagePath: undefined }
+                : photo
+            )))
+          }
         } catch (cleanupError) {
           logDatabaseError(cleanupError)
           uploadedCleanupError = cleanupError
@@ -931,6 +983,8 @@ function AdminProductForm({ mode, productId }) {
       if (error instanceof SaveStepError) {
         const context = error.step === 'photo details'
           ? 'Saving photo details failed'
+          : error.step === 'photo check'
+            ? 'Checking saved photos failed'
           : `Saving product ${error.step}`
         const description = describeError(
           error.originalError,
@@ -962,6 +1016,7 @@ function AdminProductForm({ mode, productId }) {
         if (isExpiredSessionError(error)) handleExpiredSession(description)
       }
     } finally {
+      saveInProgressRef.current = false
       setSaving(false)
       setUploadProgress('')
     }
@@ -1686,6 +1741,40 @@ function AdminProductForm({ mode, productId }) {
           </div>
           </fieldset>
         </form>
+
+        {photoDeletionConfirmationOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4 py-6">
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="delete-product-photos-title"
+              className="w-full max-w-md border border-charcoal/15 bg-white p-5 sm:p-7"
+            >
+              <h2 id="delete-product-photos-title" className="text-xl font-bold">Delete all product photos?</h2>
+              <p className="mt-3 text-sm text-muted">
+                Saving with no photos will remove all saved photos from this product.
+              </p>
+              <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setPhotoDeletionConfirmationOpen(false)}
+                  disabled={saving}
+                  className="min-h-11 border border-charcoal/20 px-4 text-sm"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSave(null, true)}
+                  disabled={saving}
+                  className="min-h-11 bg-charcoal px-4 text-sm font-medium text-bone disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Delete photos and save
+                </button>
+              </div>
+            </section>
+          </div>
+        )}
 
         {deleteOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4 py-6">

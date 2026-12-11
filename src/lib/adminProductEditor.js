@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { validateProductImageRows } from './adminProductPhotoUtils'
 
 const requireSupabaseClient = () => {
   if (!supabase) {
@@ -41,26 +42,51 @@ export const fetchProductImages = async (productId) => {
   return data ?? []
 }
 
-export const saveProductImages = async (productId, photos) => {
-  if (photos.length === 0) return []
+export const saveProductImages = async (productId, newRows = [], existingRows = []) => {
+  const rows = [...newRows, ...existingRows]
+  validateProductImageRows(rows)
+  if (rows.some((row) => row.product_id !== productId)) {
+    throw new Error('A product photo belongs to a different product.')
+  }
+  if (newRows.some((row) => existingRows.some((existing) => existing.id === row.id))) {
+    throw new Error('A product photo cannot be both new and existing.')
+  }
 
-  const rows = photos.map((photo, index) => ({
-    ...(photo.id ? { id: photo.id } : {}),
-    product_id: productId,
-    url: photo.url,
-    storage_path: photo.storagePath,
-    color: String(photo.color ?? '').trim() || null,
-    alt_text: photo.altText.trim() || null,
-    position: index + 1,
-  }))
-  const { data, error } = await requireSupabaseClient()
-    .from('product_images')
-    .upsert(rows, { onConflict: 'id' })
-    .select('id, product_id, url, storage_path, color, alt_text, position, created_at')
-    .order('position', { ascending: true })
+  const client = requireSupabaseClient()
+  const savedRows = []
 
-  if (error) throw error
-  return data ?? []
+  if (newRows.length > 0) {
+    const { data, error } = await client
+      .from('product_images')
+      .upsert(newRows, { onConflict: 'id', defaultToNull: false })
+      .select('id, product_id, url, storage_path, color, alt_text, position, created_at')
+
+    if (error) throw error
+    if (!Array.isArray(data) || data.length !== newRows.length) {
+      throw new Error('Saving product photos did not return all inserted rows.')
+    }
+    savedRows.push(...data)
+  }
+
+  for (const row of existingRows) {
+    const { data, error } = await client
+      .from('product_images')
+      .update(row)
+      .eq('product_id', productId)
+      .eq('id', row.id)
+      .select('id, product_id, url, storage_path, color, alt_text, position, created_at')
+      .maybeSingle()
+
+    if (error) throw error
+    if (!data) {
+      throw Object.assign(new Error(`Photo ${row.position} update affected zero rows.`), {
+        code: 'PGRST116',
+      })
+    }
+    savedRows.push(data)
+  }
+
+  return savedRows
 }
 
 export const deleteProductImages = async (productId, imageIds) => {

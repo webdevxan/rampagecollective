@@ -79,6 +79,28 @@ describe('describeError', () => {
       .toBe("You don't have permission to do that. Try signing out and in again.")
   })
 
+  it('identifies the missing column and table for not-null violations', () => {
+    const description = describeError({
+      code: '23502',
+      message: 'null value in column "id" of relation "product_images" violates not-null constraint',
+    })
+
+    expect(description.message).toBe('A required field is missing: id in product_images.')
+    expect(description.details).toContain('column id')
+    expect(description.details).toContain('table product_images')
+  })
+
+  it('names the foreign-key constraint for reference violations', () => {
+    const description = describeError({
+      code: '23503',
+      message: 'insert or update violates foreign key constraint "product_images_product_id_fkey"',
+    })
+
+    expect(description.message)
+      .toBe("This item is linked to other records, so it can't be changed or removed: product_images_product_id_fkey.")
+    expect(description.details).toContain('constraint product_images_product_id_fkey')
+  })
+
   it('maps expired sessions and recognizes them for redirect handling', () => {
     const error = { code: 'PGRST301', message: 'JWT expired' }
     expect(describeError(error).message).toBe('Your session expired. Please sign in again.')

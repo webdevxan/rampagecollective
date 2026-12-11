@@ -80,7 +80,7 @@ export const uploadProductImage = async (productId, file) => {
   const { data } = client.storage.from(PRODUCT_IMAGE_BUCKET).getPublicUrl(path)
   if (!data?.publicUrl) {
     try {
-      await removeProductImagePaths(productId, [path])
+      await removeUnreferencedProductImagePaths(productId, [path])
     } catch (cleanupError) {
       throw new Error(
         `Could not create a public URL for the uploaded photo. Cleanup failed: ${
@@ -115,7 +115,7 @@ export const removeProductImagePaths = async (productId, paths) => {
   const client = requireSupabaseClient()
   const prefix = `products/${productId}/`
   const safePaths = [...new Set(
-    paths.filter((path) => (
+    (Array.isArray(paths) ? paths : []).filter((path) => (
       typeof path === 'string'
       && path.startsWith(prefix)
       && path.split('/').every((segment) => segment && segment !== '.' && segment !== '..')
@@ -129,6 +129,35 @@ export const removeProductImagePaths = async (productId, paths) => {
       .remove(safePaths.slice(index, index + 100))
     if (error) throw error
   }
+}
+
+export const removeUnreferencedProductImagePaths = async (productId, paths) => {
+  const prefix = `products/${productId}/`
+  const safePaths = [...new Set(
+    (Array.isArray(paths) ? paths : []).filter((path) => (
+      typeof path === 'string'
+      && path.startsWith(prefix)
+      && path.split('/').every((segment) => segment && segment !== '.' && segment !== '..')
+    )),
+  )]
+  if (safePaths.length === 0) return []
+
+  const { data, error } = await requireSupabaseClient()
+    .from('product_images')
+    .select('storage_path')
+    .in('storage_path', safePaths)
+
+  if (error) throw error
+  if (!Array.isArray(data)) {
+    throw new Error('Could not verify whether product photo files are still in use.')
+  }
+  const referencedPaths = new Set(data
+    .map((row) => row.storage_path)
+    .filter(Boolean))
+  const unreferencedPaths = safePaths.filter((path) => !referencedPaths.has(path))
+
+  await removeProductImagePaths(productId, unreferencedPaths)
+  return unreferencedPaths
 }
 
 export const removeProductImageUrls = async (productId, urls) => {

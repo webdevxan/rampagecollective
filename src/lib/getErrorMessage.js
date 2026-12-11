@@ -26,6 +26,26 @@ const getSchemaName = (error, searchableText) => {
   return tableMatch?.[1] ?? 'database schema'
 }
 
+const getNotNullViolation = (error) => {
+  const match = readText(error?.message)
+    .match(/null value in column\s+["']?([a-zA-Z_][a-zA-Z0-9_$]*)["']?\s+of relation\s+["']?([a-zA-Z_][a-zA-Z0-9_$.]*)["']?/i)
+
+  if (!match) return null
+  return {
+    column: safeIdentifier(match[1]),
+    table: safeIdentifier(match[2]),
+  }
+}
+
+const getConstraintName = (error) => {
+  const directConstraint = safeIdentifier(error?.constraint)
+  if (directConstraint) return directConstraint
+
+  const match = `${readText(error?.message)} ${readText(error?.details)}`
+    .match(/constraint\s+["']?([a-zA-Z_][a-zA-Z0-9_$]*)["']?/i)
+  return safeIdentifier(match?.[1])
+}
+
 const isNetworkFailure = (error, searchableText) =>
   error?.name === 'AbortError'
   || /failed to fetch|fetch failed|network error|network request|timed?\s*out|timeout|connection refused|offline/i.test(searchableText)
@@ -118,12 +138,19 @@ const classifyError = (error, context) => {
   }
 
   if (code === '23503') {
-    return "This item is linked to other records, so it can't be changed or removed."
+    const constraint = getConstraintName(error)
+    return constraint
+      ? `This item is linked to other records, so it can't be changed or removed: ${constraint}.`
+      : "This item is linked to other records, so it can't be changed or removed."
   }
   if (code === '23514') {
     return 'A value is outside the allowed range, for example a negative price or stock.'
   }
   if (code === '23502') {
+    const violation = getNotNullViolation(error)
+    if (violation?.column && violation.table) {
+      return `A required field is missing: ${violation.column} in ${violation.table}.`
+    }
     return 'A required field is missing.'
   }
   if (code === '22P02') {
@@ -161,14 +188,17 @@ const getTechnicalDetails = (error, step = '') => {
 
   const rawCode = readText(error.code)
   const code = /^[a-zA-Z0-9_-]+$/.test(rawCode) ? rawCode : ''
-  const constraint = safeIdentifier(error.constraint)
-  const column = safeIdentifier(error.column)
+  const constraint = code === '23503' ? getConstraintName(error) : safeIdentifier(error.constraint)
+  const notNullViolation = code === '23502' ? getNotNullViolation(error) : null
+  const column = safeIdentifier(error.column) || notNullViolation?.column
+  const table = safeIdentifier(error.table) || notNullViolation?.table
   const status = Number(error.status ?? error.statusCode ?? error.httpStatus)
   const details = []
   if (step) details.push(`step ${sanitizeErrorText(step).slice(0, 80)}`)
   if (code) details.push(`code ${code}`)
   if (constraint) details.push(`constraint ${constraint}`)
   if (column) details.push(`column ${column}`)
+  if (table) details.push(`table ${table}`)
   if (Number.isFinite(status) && status > 0) details.push(`status ${status}`)
   const name = safeIdentifier(error.name)
   if (name && (details.length === 0 || step)) details.push(`Error type: ${name}`)
