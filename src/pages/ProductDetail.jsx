@@ -74,11 +74,12 @@ function ProductDetailPage() {
           ? retainedColorVariant.size ?? ''
           : nextVariant?.size ?? ''
     const gallery = getGalleryImages(product, nextColor)
+    const productImages = product.product_images ?? []
     const nextSelection = {
       productIdentity: identity,
       size: nextSize,
       color: nextColor,
-      image: identityChanged || !gallery.some((image) => image.url === selection.image)
+      image: identityChanged || !productImages.some((image) => image.url === selection.image)
         ? gallery[0]?.url ?? ''
         : selection.image,
     }
@@ -141,7 +142,9 @@ function ProductDetailPage() {
   const selectedSize = resolvedSelection.size
   const selectedColor = resolvedSelection.color
   const selectedImage = resolvedSelection.image
-  const selectedPhoto = gallery.find((image) => image.url === selectedImage) ?? gallery[0]
+  const selectedPhoto = gallery.find((image) => image.url === selectedImage)
+    ?? product.product_images?.find((image) => image.url === selectedImage)
+    ?? gallery[0]
   const primaryImage = selectedPhoto?.url ?? ''
   const variants = product.product_variants ?? []
   const variantGroups = normalizeVariantGroups(variants)
