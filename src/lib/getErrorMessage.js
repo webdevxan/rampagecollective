@@ -1,5 +1,11 @@
 const readText = (value) => (typeof value === 'string' ? value.trim() : '')
 
+export const sanitizeErrorText = (value) => String(value ?? '')
+  .replace(/\b(api[_ -]?key|token|password|secret|authorization)\b["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1=[redacted]')
+  .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [redacted]')
+  .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted email]')
+  .replace(/\b(request|response)\s+body\b\s*[:=]\s*[\s\S]*/gi, '$1 body: [redacted]')
+
 const safeIdentifier = (value) => {
   const identifier = readText(value)
   return /^[a-zA-Z_][a-zA-Z0-9_$.]*$/.test(identifier) ? identifier : ''
@@ -149,7 +155,7 @@ const classifyError = (error, context) => {
   return 'Something unexpected went wrong.'
 }
 
-const getTechnicalDetails = (error) => {
+const getTechnicalDetails = (error, step = '') => {
   if (error == null) return 'Error type: null'
   if (typeof error !== 'object') return `Error type: ${typeof error}`
 
@@ -159,25 +165,50 @@ const getTechnicalDetails = (error) => {
   const column = safeIdentifier(error.column)
   const status = Number(error.status ?? error.statusCode ?? error.httpStatus)
   const details = []
+  if (step) details.push(`step ${sanitizeErrorText(step).slice(0, 80)}`)
   if (code) details.push(`code ${code}`)
   if (constraint) details.push(`constraint ${constraint}`)
   if (column) details.push(`column ${column}`)
   if (Number.isFinite(status) && status > 0) details.push(`status ${status}`)
-  if (details.length > 0) return details.join(' · ')
-
   const name = safeIdentifier(error.name)
-  return name ? `Error type: ${name}` : 'No safe technical details available.'
+  if (name && (details.length === 0 || step)) details.push(`Error type: ${name}`)
+  return details.length > 0 ? details.join(' · ') : 'No safe technical details available.'
+}
+
+const isJavaScriptError = (error) => error instanceof Error
+  || (typeof error?.name === 'string' && /^[A-Za-z]*Error$/.test(error.name))
+
+const getJavaScriptFailureMessage = (error, context) => {
+  const message = sanitizeErrorText(error?.message)
+  if (!message) return ''
+
+  const normalizedContext = readText(context).toLowerCase()
+  const action = normalizedContext.startsWith('saving photo details')
+    ? 'saving the product photos'
+    : normalizedContext.startsWith('uploading photos')
+      ? 'uploading product photos'
+      : normalizedContext.startsWith('saving product')
+        ? 'saving the product'
+        : normalizedContext
+
+  if (isNetworkFailure(error, message)) {
+    const networkMessage = classifyError(error, context)
+    return `${networkMessage} ${message}`
+  }
+  return `Something broke inside the app${action ? ` while ${action}` : ''}: ${message}`
 }
 
 export const describeError = (err, context) => {
-  const prefix = readText(context)
-    .replace(/\b(api[_ -]?key|token|password|secret|authorization)\s*[:=]\s*\S+/gi, '[redacted]')
+  const prefix = sanitizeErrorText(context)
     .replace(/\s+/g, ' ')
     .slice(0, 80)
-  const baseMessage = classifyError(err, prefix)
+  const baseMessage = isJavaScriptError(err)
+    ? getJavaScriptFailureMessage(err, prefix) || classifyError(err, prefix)
+    : classifyError(err, prefix)
+  const hasJavaScriptDetails = isJavaScriptError(err)
   return {
-    message: prefix ? `${prefix}: ${baseMessage}` : baseMessage,
-    details: getTechnicalDetails(err),
+    message: hasJavaScriptDetails ? baseMessage : prefix ? `${prefix}: ${baseMessage}` : baseMessage,
+    details: getTechnicalDetails(err, hasJavaScriptDetails ? prefix : ''),
   }
 }
 

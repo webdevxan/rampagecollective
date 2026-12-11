@@ -4,11 +4,33 @@ import { describeError, isExpiredSessionError } from './getErrorMessage'
 describe('describeError', () => {
   it('describes network and timeout failures', () => {
     expect(describeError(new TypeError('Failed to fetch')).message)
-      .toBe("Can't reach the server. Check your internet connection and try again.")
+      .toBe("Can't reach the server. Check your internet connection and try again. Failed to fetch")
     expect(describeError(new TypeError('fetch failed')).message)
-      .toBe("Can't reach the server. Check your internet connection and try again.")
+      .toBe("Can't reach the server. Check your internet connection and try again. fetch failed")
     expect(describeError({ name: 'AbortError', message: 'The operation timed out' }).message)
-      .toBe("Can't reach the server. Check your internet connection and try again.")
+      .toBe("Can't reach the server. Check your internet connection and try again. The operation timed out")
+  })
+
+  it('shows JavaScript exception messages and their save step in technical details', () => {
+    const description = describeError(
+      new TypeError("Cannot read properties of undefined (reading 'map')"),
+      'Saving product',
+    )
+
+    expect(description.message)
+      .toBe("Something broke inside the app while saving the product: Cannot read properties of undefined (reading 'map')")
+    expect(description.details).toContain('step Saving product')
+    expect(description.details).toContain('Error type: TypeError')
+  })
+
+  it('redacts credentials, email addresses, and request bodies from JavaScript errors', () => {
+    const description = describeError(new Error(
+      'api_key=private user@example.com request body: {"token":"secret"}',
+    ), 'Saving product')
+
+    expect(JSON.stringify(description)).not.toMatch(/private|user@example\.com|secret/)
+    expect(description.message).toContain('[redacted email]')
+    expect(description.message).toContain('request body: [redacted]')
   })
 
   it.each([
@@ -103,7 +125,7 @@ describe('describeError', () => {
 
   it('maps missing Supabase configuration', () => {
     expect(describeError(new Error("The store isn't connected to its database yet. Check the Supabase environment variables.")).message)
-      .toBe("The store isn't connected to its database yet. Check the Supabase environment variables.")
+      .toBe("Something broke inside the app: The store isn't connected to its database yet. Check the Supabase environment variables.")
   })
 
   it('never returns an empty message for unknown inputs', () => {
